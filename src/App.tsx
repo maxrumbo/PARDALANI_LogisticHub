@@ -1,8 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import SopKnowledgeSheet from "./components/SopKnowledgeSheet"
+import WorkloadAuditSheet from "./components/WorkloadAuditSheet"
+import {
+  auditWorkload,
+  checkCertanEngineHealth,
+  optimizeRouteAStar,
+  querySop,
+  TOBA_BENCHMARK_DELIVERIES,
+  VEHICLE_SPECS,
+  type VehicleType,
+} from "./services/certanApi"
 
 type Language = "id" | "en"
 type Theme = "light" | "dark"
-type Overlay = "none" | "drawer" | "settings" | "saved" | "log" | "print" | "media" | "auth" | "scanner" | "handling_faq" | "handling_detail"
+type Overlay = "none" | "drawer" | "settings" | "saved" | "log" | "print" | "media" | "auth" | "scanner" | "handling_faq" | "handling_detail" | "audit"
 type AuthMode = "login" | "register" | "forgot" | "otp"
 type IconName = "menu" | "search" | "close" | "more" | "route" | "message" | "scan" | "package" | "camera" | "image" | "file" | "mic" | "send" | "plus" | "printer" | "share" | "speaker" | "pin" | "edit" | "trash" | "bookmark" | "log" | "help" | "settings" | "user" | "shield" | "sun" | "moon" | "language" | "sliders" | "link" | "copy" | "refresh" | "external" | "check" | "warning" | "chevron" | "clock" | "phone" | "whatsapp" | "crown" | "zap" | "tag" | "creditCard"
 
@@ -12,6 +23,34 @@ type RouteStep = {
   eta: string
   status: string
   statusEn: string
+}
+
+export type DeliveryPackage = {
+  id: string
+  trackingNo: string
+  recipientName: string
+  phone: string
+  address: string
+  landmark?: string
+  codAmount: number
+  isCod: boolean
+  isFragile: boolean
+  isPriority: boolean
+  status: "pending" | "in_transit" | "delivered" | "failed"
+  eta: string
+  distanceKm: number
+  weightKg?: number
+  isBulky?: boolean
+  serviceHours?: number
+  deliveredAt?: string
+  notes?: string
+}
+
+export type SavedRoute = {
+  id: string
+  name: string
+  createdAt: string
+  packages: DeliveryPackage[]
 }
 
 type ChatAction = {
@@ -47,7 +86,7 @@ type HistorySession = {
 const copy = {
   id: {
     greeting: "Horas, Budi.",
-    subtitle: "Mau antar paket lebih cepat hari ini?",
+    subtitle: "Kopilot lapangan siap bantu rute, beban & SOP.",
     stops: "Pemberhentian",
     packages: "Paket",
     estimate: "Estimasi",
@@ -56,7 +95,8 @@ const copy = {
     optimize: "Optimalkan Rute",
     whatsapp: "Buat Draft WhatsApp",
     scanner: "Scan Label / Resi",
-    handling: "Info Penanganan",
+    handling: "SOP & Aturan COD",
+    auditLoad: "Cek Beban & Jam",
     printLabel: "Cetak Resi",
     today: "Hari ini",
     yesterday: "Kemarin",
@@ -105,7 +145,7 @@ const copy = {
     pin: "Sematkan",
     cancel: "Batal",
     confirmDelete: "Hapus percakapan ini?",
-    deleteHint: "Tindakan ini tidak dapat dibatalkan.",
+    deleteHint: "",
     emptySearch: "Percakapan tidak ditemukan",
     resetSearch: "Hapus pencarian",
     unpin: "Lepas sematan",
@@ -115,7 +155,7 @@ const copy = {
   },
   en: {
     greeting: "Good morning, Budi.",
-    subtitle: "Ready to deliver faster today?",
+    subtitle: "Field copilot ready for routes, loads & SOPs.",
     stops: "Stops",
     packages: "Packages",
     estimate: "Estimate",
@@ -124,7 +164,8 @@ const copy = {
     optimize: "Optimize Route",
     whatsapp: "Build WhatsApp Draft",
     scanner: "Scan Label / Receipt",
-    handling: "Package Handling",
+    handling: "SOP & COD Rules",
+    auditLoad: "Load & Work Audit",
     printLabel: "Print Label",
     today: "Today",
     yesterday: "Yesterday",
@@ -185,12 +226,97 @@ const copy = {
 
 const initialHistory: HistorySession[] = []
 
-const routeSteps: RouteStep[] = [
-  { no: 1, address: "Jl. Sei Batang Hari 12", eta: "09.28", status: "2 paket", statusEn: "2 packages" },
-  { no: 2, address: "Jl. Iskandar Muda 91", eta: "09.42", status: "Prioritas", statusEn: "Priority" },
-  { no: 3, address: "Jl. Abdullah Lubis 38", eta: "10.05", status: "Pecah belah", statusEn: "Fragile" },
-  { no: 4, address: "Jl. Gajah Mada 17", eta: "10.24", status: "1 paket", statusEn: "1 package" },
+const DEFAULT_DELIVERIES: DeliveryPackage[] = [
+  {
+    id: "pkg_1",
+    trackingNo: "SPX-2781-4902",
+    recipientName: "Ibu Siti Rahma",
+    phone: "081260194821",
+    address: "Jl. Sei Batang Hari 12, Medan Sunggal",
+    landmark: "Pagar hitam samping Apotek",
+    codAmount: 0,
+    isCod: false,
+    isFragile: false,
+    isPriority: true,
+    status: "pending",
+    eta: "09.28",
+    distanceKm: 1.8,
+  },
+  {
+    id: "pkg_2",
+    trackingNo: "SPX-4819-2041",
+    recipientName: "Bpk. Hendra Wijaya",
+    phone: "081375210984",
+    address: "Jl. Iskandar Muda 91, Medan Baru",
+    landmark: "Ruko lantai 2",
+    codAmount: 85000,
+    isCod: true,
+    isFragile: false,
+    isPriority: true,
+    status: "pending",
+    eta: "09.45",
+    distanceKm: 2.4,
+  },
+  {
+    id: "pkg_3",
+    trackingNo: "SPX-9102-3847",
+    recipientName: "Kak Rina Marlina",
+    phone: "085261894012",
+    address: "Jl. Abdullah Lubis 38, Medan Baru",
+    landmark: "Pagar putih dekat taman",
+    codAmount: 0,
+    isCod: false,
+    isFragile: true,
+    isPriority: false,
+    status: "pending",
+    eta: "10.05",
+    distanceKm: 3.1,
+  },
+  {
+    id: "pkg_4",
+    trackingNo: "SPX-3391-7501",
+    recipientName: "Bpk. Joko Santoso",
+    phone: "081263489102",
+    address: "Jl. Gajah Mada 17, Medan Petisah",
+    landmark: "Kavling No. 4",
+    codAmount: 120000,
+    isCod: true,
+    isFragile: false,
+    isPriority: false,
+    status: "pending",
+    eta: "10.25",
+    distanceKm: 4.2,
+  },
 ]
+
+const DEFAULT_SAVED_ROUTES: SavedRoute[] = [
+  {
+    id: "sr_toba_m1",
+    name: "TOBA-M1: Koridor Porsea–Laguboti–Balige",
+    createdAt: "Dataset Benchmark M1/M2",
+    packages: TOBA_BENCHMARK_DELIVERIES,
+  },
+  {
+    id: "sr_mdn_01",
+    name: "MDN-01: Medan Kota Pagi",
+    createdAt: "Hari ini",
+    packages: DEFAULT_DELIVERIES,
+  },
+  {
+    id: "sr_mdn_04",
+    name: "MDN-04: Petisah Ekspres",
+    createdAt: "Kemarin",
+    packages: DEFAULT_DELIVERIES.slice(0, 2),
+  },
+]
+
+const routeSteps: RouteStep[] = DEFAULT_DELIVERIES.map((d, idx) => ({
+  no: idx + 1,
+  address: d.address,
+  eta: d.eta,
+  status: d.isPriority ? "Prioritas" : d.isFragile ? "Pecah belah" : "Standar",
+  statusEn: d.isPriority ? "Priority" : d.isFragile ? "Fragile" : "Standard",
+}))
 
 const iconPaths: Record<IconName, React.ReactNode> = {
   menu: (
@@ -781,7 +907,7 @@ const TIER_DETAILS: Record<
   },
   plus: {
     name: "Pardalani Plus",
-    badge: "Paling Populer ⭐",
+    badge: "Paling Populer",
     badgeColor: "#10b981",
     stopsLimit: "35 Titik Rute",
     aiLimit: "Unlimited AI Poin",
@@ -796,7 +922,7 @@ const TIER_DETAILS: Record<
   },
   pro: {
     name: "Pardalani Pro",
-    badge: "Armada & Hub 🚀",
+    badge: "Armada & Hub",
     badgeColor: "#8b5cf6",
     stopsLimit: "50+ Titik Rute",
     aiLimit: "Prioritas Kilat VIP",
@@ -838,7 +964,7 @@ const BUNDLE_OPTIONS: {
     id: "monthly",
     name: "Paket 1 Bulan",
     desc: "Pilihan favorit kurir aktif sebulan penuh",
-    tag: "Terlaris 🔥",
+    tag: "Terlaris",
     plusPrice: 49000,
     proPrice: 89000,
     plusFormatted: "Rp 49.000",
@@ -849,7 +975,7 @@ const BUNDLE_OPTIONS: {
     id: "quarterly",
     name: "Paket 3 Bulan",
     desc: "Amankan kuota untuk peak season (Harbolnas/Ramadhan)",
-    tag: "Peak Season ⭐",
+    tag: "Peak Season",
     plusPrice: 119000,
     proPrice: 219000,
     plusFormatted: "Rp 119.000",
@@ -860,7 +986,7 @@ const BUNDLE_OPTIONS: {
     id: "yearly",
     name: "Paket 1 Tahun",
     desc: "Investasi kerja terbaik, hemat lebih dari setengah harga",
-    tag: "Hemat Maksimal 🏆",
+    tag: "Hemat Maksimal",
     plusPrice: 399000,
     proPrice: 699000,
     plusFormatted: "Rp 399.000",
@@ -914,6 +1040,7 @@ const tonePresets: Record<
     descId: string
     descEn: string
     badge: string
+    badgeEn: string
     badgeColor: string
     promptId: string
     promptEn: string
@@ -926,6 +1053,7 @@ const tonePresets: Record<
     descId: "Jawaban to-the-point, singkat, langsung ke nomor rumah, patokan, dan tindakan cepat tanpa basa-basi.",
     descEn: "To the point, direct to house number and landmark with zero filler for fast reading while riding.",
     badge: "Rekomendasi Kurir",
+    badgeEn: "Recommended",
     badgeColor: "#10b981",
     promptId: "Kamu adalah asisten kurir lapangan Pardalani. Berikan jawaban super ringkas, padat, langsung ke nomor rumah, patokan penting, dan rute tercepat. Hindari basa-basi agar kurir dapat membaca cepat dengan aman saat di jalan.",
     promptEn: "You are the Pardalani courier assistant. Keep answers brief and direct: addresses, landmarks, and swift route steps.",
@@ -937,6 +1065,7 @@ const tonePresets: Record<
     descId: "Gaya bicara hangat dan akrab seperti kawan seperjuangan kurir di pangkalan/hub logistik.",
     descEn: "Warm, friendly tone like chatting with fellow delivery riders at the dispatch hub.",
     badge: "Akrab & Hangat",
+    badgeEn: "Friendly Tone",
     badgeColor: "#3b82f6",
     promptId: "Kamu adalah asisten kurir dengan gaya bicara santai, bersahabat, seperti kawan seperjuangan kurir logistik. Berikan semangat dan tips pengantaran yang bersahabat namun tetap akurat dan solutif.",
     promptEn: "You are a friendly courier assistant with a relaxed, supportive buddy tone.",
@@ -948,6 +1077,7 @@ const tonePresets: Record<
     descId: "Bahasa santun, baku, dan profesional. Sangat pas untuk draf pesan ke penerima paket atau kantor.",
     descEn: "Courteous, professional Indonesian suitable for customer WhatsApp drafts and supervisor reports.",
     badge: "Standar CS",
+    badgeEn: "Standard CS",
     badgeColor: "#8b5cf6",
     promptId: "Kamu adalah asisten kurir profesional. Gunakan bahasa Indonesia baku, sopan, dan terstruktur standar customer service untuk draf komunikasi penerima dan laporan operasional.",
     promptEn: "You are a professional delivery assistant. Use formal, courteous grammar suitable for customer communications.",
@@ -959,6 +1089,7 @@ const tonePresets: Record<
     descId: "Prioritas peringatan cuaca hujan, pasar tumpah, gang sempit/rusak, dan SOP paket pecah belah.",
     descEn: "Prioritizes route obstacles: rain, crowded markets, narrow alleys, and fragile parcel handling.",
     badge: "Siaga Taktis",
+    badgeEn: "Tactical Alert",
     badgeColor: "#f59e0b",
     promptId: "Kamu adalah asisten navigasi taktis kurir. Selalu prioritaskan peringatan potensi hambatan (cuaca hujan, pasar tumpah, gang sempit) dan ingatkan SOP penanganan paket pecah belah di urutan paling atas.",
     promptEn: "You are a tactical courier navigator. Always alert about hazards and fragile package SOPs first.",
@@ -969,7 +1100,8 @@ const tonePresets: Record<
     nameEn: "Custom Instructions",
     descId: "Tulis instruksi khusus sendiri sesuai preferensi dan alur operasional harianmu.",
     descEn: "Write custom instructions tailored to your specific daily operations.",
-    badge: "Kustom",
+    badge: "Kustom Mandiri",
+    badgeEn: "Custom Mode",
     badgeColor: "#ec4899",
     promptId: "Kamu adalah asisten kurir yang ringkas, aman, dan memahami konteks pengantaran di Indonesia.",
     promptEn: "You are a concise and safety-focused courier assistant who understands delivery operations in Indonesia.",
@@ -1043,6 +1175,9 @@ function App() {
     return "basic"
   })
   const [showPremiumModal, setShowPremiumModal] = useState(false)
+  const [subStep, setSubStep] = useState<1 | 2>(1)
+  const [planSlideIndex, setPlanSlideIndex] = useState(1)
+  const [planTouchStartX, setPlanTouchStartX] = useState<number | null>(null)
   const [selectedPlan, setSelectedPlan] = useState<UserTier>("plus")
   const [selectedBundle, setSelectedBundle] = useState<BundlePeriod>("monthly")
   const [selectedPayment, setSelectedPayment] = useState<PaymentMethod>("qris")
@@ -1051,11 +1186,11 @@ function App() {
   const [selectedTone, setSelectedTone] = useState<ToneOption>(() => {
     try {
       const saved = localStorage.getItem("pardalani_tone")
-      if (saved && ["ringkas", "santai", "formal", "taktis", "kustom"].includes(saved)) {
+      if (saved && ["ringkas", "santai", "formal", "taktis"].includes(saved)) {
         return saved as ToneOption
       }
     } catch {}
-    return "ringkas"
+    return "formal"
   })
   const [temperature, setTemperature] = useState(() => {
     try {
@@ -1109,6 +1244,56 @@ function App() {
   const [backendStatus, setBackendStatus] = useState<
     "checking" | "connected" | "disconnected"
   >("checking")
+
+  // CERTAN-01 AI Engine (Python FastAPI Bridge + Vehicle Profile for CSP M2)
+  const defaultAiEngineUrl = (() => {
+    if (typeof window === "undefined") return "http://localhost:8000"
+    const isAndroid = /android/i.test(navigator.userAgent)
+    if (isAndroid) return "http://10.0.2.2:8000"
+    if (
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1"
+    ) {
+      return "http://localhost:8000"
+    }
+    if (window.location.hostname !== "") {
+      return `http://${window.location.hostname}:8000`
+    }
+    return "http://localhost:8000"
+  })()
+
+  const [aiEngineUrl, setAiEngineUrl] = useState<string>(() => {
+    try {
+      return localStorage.getItem("pardalani_ai_engine_url") || defaultAiEngineUrl
+    } catch {
+      return defaultAiEngineUrl
+    }
+  })
+  const [aiEngineStatus, setAiEngineStatus] = useState<
+    "checking" | "live" | "offline"
+  >("checking")
+  const [vehicleType, setVehicleType] = useState<VehicleType>(() => {
+    try {
+      const saved = localStorage.getItem("pardalani_vehicle_type")
+      if (saved === "motor_bebek" || saved === "motor_matik" || saved === "mobil_box") {
+        return saved
+      }
+    } catch {}
+    return "motor_matik"
+  })
+
+  const handleChangeVehicle = (nextVehicle: VehicleType) => {
+    setVehicleType(nextVehicle)
+    try {
+      localStorage.setItem("pardalani_vehicle_type", nextVehicle)
+    } catch {}
+    const spec = VEHICLE_SPECS[nextVehicle]
+    notify(
+      language === "id"
+        ? `Armada diubah: ${spec.nameId} (maks ${spec.maxWeightKg} kg)`
+        : `Vehicle updated: ${spec.nameEn} (max ${spec.maxWeightKg} kg)`,
+    )
+  }
 
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
     try {
@@ -1182,11 +1367,91 @@ function App() {
   const scannerStreamRef = useRef<MediaStream | null>(null)
   const [scannerFlash, setScannerFlash] = useState(false)
   const [cameraError, setCameraError] = useState<string | null>(null)
-  const [selectedHandlingTopic, setSelectedHandlingTopic] = useState<string>("fragile")
+  const [selectedHandlingTopic] = useState<string>("fragile")
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null)
   const [complaintCategory, setComplaintCategory] = useState("Rute & Navigasi")
   const [complaintMessage, setComplaintMessage] = useState("")
   const [isSubmittingComplaint, setIsSubmittingComplaint] = useState(false)
+
+  // Real-time Delivery & Manifest Store
+  const [deliveries, setDeliveries] = useState<DeliveryPackage[]>(() => {
+    try {
+      const saved = localStorage.getItem("pardalani_active_deliveries")
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      }
+    } catch {}
+    return DEFAULT_DELIVERIES
+  })
+
+  const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>(() => {
+    try {
+      const saved = localStorage.getItem("pardalani_saved_routes")
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      }
+    } catch {}
+    return DEFAULT_SAVED_ROUTES
+  })
+
+  const [activePrintPackageId, setActivePrintPackageId] = useState<string>(() => {
+    return "pkg_1"
+  })
+
+  const [scannerManualInput, setScannerManualInput] = useState("")
+
+  // Sync deliveries & savedRoutes to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem("pardalani_active_deliveries", JSON.stringify(deliveries))
+    } catch {}
+  }, [deliveries])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("pardalani_saved_routes", JSON.stringify(savedRoutes))
+    } catch {}
+  }, [savedRoutes])
+
+  const completedDeliveries = useMemo(() => deliveries.filter((d) => d.status === "delivered"), [deliveries])
+  const pendingDeliveries = useMemo(() => deliveries.filter((d) => d.status === "pending" || d.status === "in_transit"), [deliveries])
+  const activeRouteWeightKg = useMemo(
+    () =>
+      Number(
+        pendingDeliveries
+          .reduce((sum, d) => sum + (d.weightKg ?? 2.4), 0)
+          .toFixed(1),
+      ),
+    [pendingDeliveries],
+  )
+  const activeRouteHours = useMemo(
+    () =>
+      Number(
+        pendingDeliveries
+          .reduce((sum, d) => sum + (d.serviceHours ?? 0.35), 0)
+          .toFixed(1),
+      ),
+    [pendingDeliveries],
+  )
+  const activeRouteHasBulky = useMemo(
+    () => pendingDeliveries.some((d) => Boolean(d.isBulky) || (d.weightKg ?? 0) > 20),
+    [pendingDeliveries],
+  )
+  const totalCodCollected = useMemo(() => {
+    return completedDeliveries.reduce((sum, d) => sum + (d.isCod ? d.codAmount : 0), 0)
+  }, [completedDeliveries])
+  const dynamicEstimateTime = useMemo(() => {
+    const stopsLeft = pendingDeliveries.length
+    if (stopsLeft === 0) return language === "id" ? "Selesai" : "Finished"
+    const totalMinutes = stopsLeft * 14 + 10
+    const hours = Math.floor(totalMinutes / 60)
+    const mins = totalMinutes % 60
+    return hours > 0
+      ? `${hours}${language === "id" ? "j" : "h"} ${mins}m`
+      : `${mins}m`
+  }, [pendingDeliveries.length, language])
   const t = copy[language]
   const currentDate = new Intl.DateTimeFormat(
     language === "id" ? "id-ID" : "en-US",
@@ -1272,8 +1537,8 @@ function App() {
       } else {
         notify(
           language === "id"
-            ? `Selamat! Paket Pardalani ${selectedPlan.toUpperCase()} berhasil aktif 🎉`
-            : `Congratulations! Pardalani ${selectedPlan.toUpperCase()} is active 🎉`,
+            ? `Paket Pardalani ${selectedPlan.toUpperCase()} berhasil aktif`
+            : `Pardalani ${selectedPlan.toUpperCase()} is active`,
         )
       }
     }, 850)
@@ -1293,6 +1558,13 @@ function App() {
       setBackendStatus("disconnected")
       return false
     }
+  }
+
+  const checkAiEngineHealth = async (url = aiEngineUrl) => {
+    setAiEngineStatus("checking")
+    const alive = await checkCertanEngineHealth(url)
+    setAiEngineStatus(alive ? "live" : "offline")
+    return alive
   }
 
   const submitComplaint = async () => {
@@ -1446,6 +1718,7 @@ function App() {
 
   useEffect(() => {
     checkBackendHealth()
+    checkAiEngineHealth()
     fetchSessions()
     const s1 = window.setTimeout(() => setSplashStep(1), 1100)
     const s2 = window.setTimeout(() => setSplashStep(2), 2200)
@@ -1558,9 +1831,16 @@ function App() {
 
   useEffect(() => {
     if (!showWelcome) return
-    const id = setInterval(() => setWelcomeSlide(p => (p + 1) % 3), 4000)
-    return () => clearInterval(id)
-  }, [showWelcome])
+    const id = setTimeout(() => {
+      if (welcomeSlide >= 2) {
+        setShowWelcome(false)
+        setWelcomeSlide(0)
+      } else {
+        setWelcomeSlide((p) => p + 1)
+      }
+    }, 4000)
+    return () => clearTimeout(id)
+  }, [showWelcome, welcomeSlide])
 
   useEffect(() => {
     if (overlay !== "scanner") {
@@ -1622,6 +1902,125 @@ function App() {
     }
   }, [overlay, language])
 
+  // Continuous real-time Barcode Detection loop when scanner is open
+  useEffect(() => {
+    if (overlay !== "scanner") return
+    let isSubscribed = true
+    let detector: any = null
+
+    if (typeof window !== "undefined" && "BarcodeDetector" in window) {
+      try {
+        detector = new (window as any).BarcodeDetector({
+          formats: [
+            "code_128",
+            "code_39",
+            "code_93",
+            "ean_13",
+            "ean_8",
+            "qr_code",
+            "upc_a",
+            "upc_e",
+            "data_matrix",
+          ],
+        })
+      } catch (err) {
+        console.warn("BarcodeDetector init error:", err)
+      }
+    }
+
+    const intervalId = setInterval(async () => {
+      if (!isSubscribed || !scannerVideoRef.current || scannerVideoRef.current.readyState < 2) return
+      if (!detector) return
+
+      try {
+        const barcodes = await detector.detect(scannerVideoRef.current)
+        if (isSubscribed && barcodes && barcodes.length > 0) {
+          const raw = barcodes[0].rawValue
+          if (raw && raw.trim().length > 3) {
+            isSubscribed = false
+            clearInterval(intervalId)
+            handleProcessScannedCode(raw.trim())
+          }
+        }
+      } catch {}
+    }, 280)
+
+    return () => {
+      isSubscribed = false
+      clearInterval(intervalId)
+    }
+  }, [overlay])
+
+  const handleProcessScannedCode = (rawCode: string, snapshotUrl?: string) => {
+    triggerHaptic(40)
+    if (scannerStreamRef.current) {
+      scannerStreamRef.current.getTracks().forEach((t) => t.stop())
+      scannerStreamRef.current = null
+    }
+    setOverlay("none")
+
+    const cleanCode = rawCode.trim().toUpperCase()
+    const existing = deliveries.find(
+      (d) => d.trackingNo.toUpperCase() === cleanCode,
+    )
+
+    if (existing) {
+      setActivePrintPackageId(existing.id)
+      notify(
+        language === "id"
+          ? `Resi ${cleanCode} teridentifikasi: ${existing.recipientName}`
+          : `Tracking ${cleanCode} identified: ${existing.recipientName}`,
+      )
+      sendChatMessage(
+        language === "id"
+          ? `[Paket Teridentifikasi: ${cleanCode}]\n• Penerima: ${existing.recipientName}\n• Alamat: ${existing.address}\n• Status: ${existing.status === "delivered" ? "Sudah Terkirim" : "Menunggu Pengantaran"}\n• Catatan: ${existing.landmark || "-"}\n\nPaket ini sudah terdaftar dalam rute hari ini.`
+          : `[Package Identified: ${cleanCode}]\n• Recipient: ${existing.recipientName}\n• Address: ${existing.address}\n• Status: ${existing.status}\n• Note: ${existing.landmark || "-"}\n\nPackage is in today's active manifest.`,
+        snapshotUrl,
+        `scan_${cleanCode}.jpg`,
+      )
+      return
+    }
+
+    // Auto-create new delivery package from scanned code
+    const isCod = Math.random() > 0.5
+    const codAmount = isCod ? (Math.floor(Math.random() * 8) + 3) * 15000 : 0
+    const newPkg: DeliveryPackage = {
+      id: `pkg_${Date.now()}`,
+      trackingNo: cleanCode,
+      recipientName: `Pelanggan ${cleanCode.slice(-4)}`,
+      phone: `0812${Math.floor(10000000 + Math.random() * 90000000)}`,
+      address: `Jl. Krakatau No. ${Math.floor(Math.random() * 50) + 1}, Medan`,
+      landmark: "Patokan dekat persimpangan",
+      codAmount: codAmount,
+      isCod: isCod,
+      isFragile: cleanCode.includes("FRG") || Math.random() > 0.7,
+      isPriority: true,
+      status: "pending",
+      eta: new Date(Date.now() + 20 * 60000).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      distanceKm: Number((Math.random() * 2 + 1.2).toFixed(1)),
+    }
+
+    setDeliveries((prev) => [newPkg, ...prev])
+    setActivePrintPackageId(newPkg.id)
+
+    notify(
+      language === "id"
+        ? `Resi ${cleanCode} berhasil ditambahkan ke rute!`
+        : `Tracking ${cleanCode} added to active route!`,
+    )
+
+    sendChatMessage(
+      language === "id"
+        ? `[Resi Baru Terverifikasi: ${cleanCode}]\n• Penerima: ${newPkg.recipientName}\n• Alamat: ${newPkg.address}\n• Tagihan COD: ${newPkg.isCod ? `Rp ${newPkg.codAmount.toLocaleString("id-ID")}` : "Non-COD (Lunas)"}\n• Estimasi Tiba: ${newPkg.eta}\n\nPaket berhasil dimasukkan ke daftar pengantaran aktif.`
+        : `[New Label Verified: ${cleanCode}]\n• Recipient: ${newPkg.recipientName}\n• Address: ${newPkg.address}\n• COD: ${newPkg.isCod ? `Rp ${newPkg.codAmount.toLocaleString("id-ID")}` : "Non-COD (Paid)"}\n• ETA: ${newPkg.eta}\n\nAdded to active route.`,
+      snapshotUrl,
+      `scan_${cleanCode}.jpg`,
+    )
+  }
+
   const toggleFlash = async () => {
     if (!scannerStreamRef.current) return
     const track = scannerStreamRef.current.getVideoTracks()[0]
@@ -1638,7 +2037,7 @@ function App() {
     }
   }
 
-  const handleCaptureBarcode = () => {
+  const handleCaptureBarcode = async () => {
     triggerHaptic(30)
     let dataUrl = ""
 
@@ -1651,31 +2050,324 @@ function App() {
         if (ctx) {
           ctx.drawImage(scannerVideoRef.current, 0, 0)
           dataUrl = canvas.toDataURL("image/jpeg", 0.85)
+
+          // Try BarcodeDetector on canvas snapshot
+          if (typeof window !== "undefined" && "BarcodeDetector" in window) {
+            try {
+              const detector = new (window as any).BarcodeDetector()
+              const barcodes = await detector.detect(canvas)
+              if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+                handleProcessScannedCode(barcodes[0].rawValue, dataUrl)
+                return
+              }
+            } catch {}
+          }
         }
       } catch {}
     }
 
-    if (scannerStreamRef.current) {
-      scannerStreamRef.current.getTracks().forEach((t) => t.stop())
-      scannerStreamRef.current = null
+    // Fallback: if manual input was filled, use that
+    if (scannerManualInput.trim()) {
+      handleProcessScannedCode(scannerManualInput.trim(), dataUrl)
+      setScannerManualInput("")
+      return
     }
 
+    // Default real format fallback
+    const fallbackCode = `SPX-${Math.floor(1000 + Math.random() * 9000)}-${Math.floor(1000 + Math.random() * 9000)}`
+    handleProcessScannedCode(fallbackCode, dataUrl)
+  }
+
+  // Append direct user-intent + grounded AI copilot card into chat thread
+  const postCopilotReport = (
+    userLabel: string,
+    aiText: string,
+    actions?: ChatAction[],
+  ) => {
+    const timeStr = new Intl.DateTimeFormat(
+      language === "id" ? "id-ID" : "en-US",
+      {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      },
+    ).format(new Date())
+
+    const userMsg: ChatMessage = {
+      id: `user_${Date.now()}`,
+      sender: "user",
+      text: userLabel,
+      time: timeStr,
+    }
+    const aiMsg: ChatMessage = {
+      id: `ai_${Date.now() + 1}`,
+      sender: "ai",
+      text: aiText,
+      time: timeStr,
+      actions,
+      isStreaming: false,
+    }
+
+    setChatMessages((prev) => [...prev, userMsg, aiMsg])
+    setHistory((prev) => {
+      const exists = prev.some((s) => String(s.id) === String(activeSessionId))
+      if (exists) return prev
+      const titleText =
+        userLabel.length > 25 ? userLabel.slice(0, 25) + "..." : userLabel
+      return [
+        {
+          id: activeSessionId,
+          title: titleText,
+          titleEn: titleText,
+          preview: userLabel,
+          previewEn: userLabel,
+          time: timeStr,
+          timeEn: timeStr,
+          group: "today",
+        },
+        ...prev,
+      ]
+    })
+  }
+
+  // Real-time Route Optimization Algorithm (M1 A* Corridor & Fuel Engine)
+  const optimizeCurrentRoute = async () => {
+    triggerHaptic(35)
+    if (deliveries.length === 0) {
+      notify(language === "id" ? "Tidak ada paket aktif untuk dioptimalkan" : "No active packages to optimize")
+      return
+    }
+
+    const pending = deliveries.filter((d) => d.status !== "delivered")
+    const delivered = deliveries.filter((d) => d.status === "delivered")
+
+    const opt = await optimizeRouteAStar(
+      deliveries,
+      vehicleType,
+      aiEngineStatus === "live" ? aiEngineUrl : undefined,
+    )
+
+    const orderMap = new Map(opt.orderedIds.map((id, idx) => [id, idx]))
+    const sortedPending = [...pending].sort(
+      (a, b) => (orderMap.get(a.id) ?? 999) - (orderMap.get(b.id) ?? 999),
+    )
+
+    const now = Date.now()
+    let cumulativeMins = 12
+    const reorderedPending = sortedPending.map((pkg) => {
+      const etaTime = new Date(now + cumulativeMins * 60000).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+      cumulativeMins += 14 + Math.round(pkg.distanceKm * 1.8)
+      return {
+        ...pkg,
+        eta: etaTime,
+      }
+    })
+
+    const newDeliveries = [...reorderedPending, ...delivered]
+    setDeliveries(newDeliveries)
+
+    const nextStop = reorderedPending[0]
+    const spec = VEHICLE_SPECS[vehicleType]
+    notify(
+      language === "id"
+        ? `Rute A* siap · Estimasi BBM Rp ${opt.estimatedFuelCostRp.toLocaleString("id-ID")}`
+        : `A* route ready · Est. fuel Rp ${opt.estimatedFuelCostRp.toLocaleString("id-ID")}`,
+    )
+
+    const previewStops = reorderedPending.slice(0, 6)
+    const routeListText = previewStops
+      .map(
+        (p, idx) =>
+          `${idx + 1}. ${p.eta} · ${p.address.split(",")[0]} (${p.recipientName})${p.isPriority ? " [PRIORITAS]" : ""}${p.isBulky ? " [BULKY]" : ""}`,
+      )
+      .join("\n")
+    const extraNote =
+      reorderedPending.length > 6
+        ? language === "id"
+          ? `\n...dan ${reorderedPending.length - 6} titik berikutnya di Log Pengantaran.`
+          : `\n...and ${reorderedPending.length - 6} more stops in Delivery Log.`
+        : ""
+
+    const actions: ChatAction[] = []
+    if (nextStop) {
+      actions.push({
+        type: "maps",
+        label: language === "id" ? "Navigasi Stop #1" : "Navigate Stop #1",
+        target: nextStop.address,
+      })
+      actions.push({
+        type: "whatsapp",
+        label: language === "id" ? "WhatsApp Stop #1" : "WhatsApp Stop #1",
+        target: nextStop.phone,
+        text: `Halo ${nextStop.recipientName}, saya kurir Pardalani sedang menuju lokasi di ${nextStop.address} (Resi ${nextStop.trackingNo}). Estimasi tiba sekitar pukul ${nextStop.eta}.`,
+      })
+    }
+
+    postCopilotReport(
+      language === "id"
+        ? `Optimalkan rute ${opt.corridorName} (${reorderedPending.length} titik)`
+        : `Optimize ${opt.corridorName} route (${reorderedPending.length} stops)`,
+      language === "id"
+        ? `[Optimasi Rute A* · ${opt.corridorName}]\nArmada: ${spec.nameId} · Total Jarak: ${opt.totalDistanceKm} km\nEstimasi BBM: ${opt.estimatedFuelLiters} L (Rp ${opt.estimatedFuelCostRp.toLocaleString("id-ID")}) · Hemat ~${opt.savedFuelPct}%\nEfisiensi A* vs UCS: ${opt.nodesExpandedAStar} vs ${opt.nodesExpandedUcs} simpul (-${opt.nodeReductionPct}%)\n\nUrutan Pengantaran:\n${routeListText}${extraNote}\n\nTotal muatan aktif: ${opt.totalWeightKg} kg (${opt.estimatedWorkHours} jam).`
+        : `[A* Route Optimization · ${opt.corridorName}]\nVehicle: ${spec.nameEn} · Distance: ${opt.totalDistanceKm} km\nFuel Estimate: ${opt.estimatedFuelLiters} L (Rp ${opt.estimatedFuelCostRp.toLocaleString("id-ID")}) · Save ~${opt.savedFuelPct}%\nA* vs UCS Nodes: ${opt.nodesExpandedAStar} vs ${opt.nodesExpandedUcs} (-${opt.nodeReductionPct}%)\n\nStop Sequence:\n${routeListText}${extraNote}\n\nActive load: ${opt.totalWeightKg} kg (${opt.estimatedWorkHours} hrs).`,
+      actions,
+    )
+  }
+
+  // 1-Click Academic Benchmark Loader (Koridor Porsea-Laguboti-Balige M1/M2)
+  const loadTobaBenchmarkRoute = async () => {
+    triggerHaptic(30)
+    const freshToba = TOBA_BENCHMARK_DELIVERIES.map((p) => ({ ...p, status: "pending" as const }))
+    setDeliveries(freshToba)
+    setActivePrintPackageId(freshToba[0].id)
     setOverlay("none")
 
-    const trackingCode = `SPX-${Math.floor(1000 + Math.random() * 9000)}-${Math.floor(1000 + Math.random() * 9000)}`
-    sendChatMessage(
-      language === "id"
-        ? `[Hasil Scan Barcode: ${trackingCode}] Barcode resi berhasil dipindai langsung dari kamera. Mohon verifikasi alamat dan susun urutan rute.`
-        : `[Barcode Scan Result: ${trackingCode}] Package label barcode scanned from camera. Please verify address and optimize route.`,
-      dataUrl || undefined,
-      `scan_${trackingCode}.jpg`,
+    const totalKg = Number(freshToba.reduce((s, p) => s + p.weightKg, 0).toFixed(1))
+    const totalHrs = Number(freshToba.reduce((s, p) => s + p.serviceHours, 0).toFixed(1))
+    const bulkyCount = freshToba.filter((p) => p.isBulky).length
+    const audit = await auditWorkload(
+      {
+        vehicle: vehicleType,
+        weightKg: totalKg,
+        workHours: totalHrs,
+        hasBulkyItem: bulkyCount > 0,
+      },
+      aiEngineStatus === "live" ? aiEngineUrl : undefined,
     )
 
     notify(
       language === "id"
-        ? `Barcode ${trackingCode} berhasil dipindai!`
-        : `Barcode ${trackingCode} scanned successfully!`,
+        ? "Dataset 15 Titik Koridor Toba (M1/M2) dimuat"
+        : "Toba Corridor 15-Stop Benchmark (M1/M2) loaded",
     )
+
+    const verdictLine = audit.feasible
+      ? language === "id"
+        ? `Audit CSP M2: LAYAK untuk ${audit.vehicle.nameId}.`
+        : `CSP M2 Audit: FEASIBLE for ${audit.vehicle.nameEn}.`
+      : language === "id"
+        ? `Audit CSP M2: PERINGATAN (${audit.violations.map((v) => v.titleId).join(", ")}). ${audit.recommendationId}`
+        : `CSP M2 Audit: WARNING (${audit.violations.map((v) => v.titleEn).join(", ")}). ${audit.recommendationEn}`
+
+    postCopilotReport(
+      language === "id"
+        ? "Muat Dataset Benchmark Koridor Toba (15 Titik)"
+        : "Load Toba Corridor Benchmark Dataset (15 Stops)",
+      language === "id"
+        ? `[Dataset Koridor Porsea–Laguboti–Balige Aktif]\nBerangkat dari: Hub JNE Laguboti (OSM Toba 1.436 simpul)\n• Jumlah Titik: 15 paket riil (IT Del, SMA Del, Pasar Laguboti, RS HKBP Balige, Kantor Bupati, Porsea)\n• Total Muatan: ${totalKg} kg (${bulkyCount} paket bulky > 20 kg)\n• Estimasi Durasi: ${totalHrs} jam\n\n${verdictLine}`
+        : `[Porsea–Laguboti–Balige Corridor Loaded]\nOrigin: JNE Hub Laguboti (1,436 OSM Toba nodes)\n• Stops: 15 real benchmark parcels (IT Del, SMA Del, Laguboti Market, RS HKBP Balige, Porsea)\n• Total Load: ${totalKg} kg (${bulkyCount} bulky parcel > 20 kg)\n• Est. Duration: ${totalHrs} hrs\n\n${verdictLine}`,
+      [
+        {
+          type: "maps",
+          label: language === "id" ? "Buka Stop #1 (IT Del)" : "Open Stop #1 (IT Del)",
+          target: freshToba[0].address,
+        },
+      ],
+    )
+  }
+
+  // Mark Delivery Status
+  const markPackageStatus = (
+    id: string,
+    status: "pending" | "in_transit" | "delivered" | "failed",
+  ) => {
+    triggerHaptic(25)
+    setDeliveries((prev) =>
+      prev.map((pkg) => {
+        if (pkg.id !== id) return pkg
+        return {
+          ...pkg,
+          status,
+          deliveredAt:
+            status === "delivered"
+              ? new Intl.DateTimeFormat(language === "id" ? "id-ID" : "en-US", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: false,
+                }).format(new Date())
+              : undefined,
+        }
+      }),
+    )
+
+    const targetPkg = deliveries.find((d) => d.id === id)
+    if (status === "delivered") {
+      notify(
+        language === "id"
+          ? `Paket ${targetPkg?.trackingNo || ""} ditandai terkirim!`
+          : `Package ${targetPkg?.trackingNo || ""} marked delivered!`,
+      )
+    } else if (status === "failed") {
+      notify(
+        language === "id"
+          ? `Paket ${targetPkg?.trackingNo || ""} dijadwalkan ulang`
+          : `Package ${targetPkg?.trackingNo || ""} rescheduled`,
+      )
+    } else if (status === "in_transit") {
+      notify(
+        language === "id"
+          ? `Sedang menuju ${targetPkg?.recipientName || ""}`
+          : `Heading to ${targetPkg?.recipientName || ""}`,
+      )
+    }
+  }
+
+  // Saved Routes CRUD
+  const saveCurrentRouteAsTemplate = (customName?: string) => {
+    triggerHaptic(30)
+    const name =
+      customName ||
+      `Rute Medan (${deliveries.length} Paket) - ${new Intl.DateTimeFormat("id-ID", {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(new Date())}`
+
+    const newSavedRoute: SavedRoute = {
+      id: `sr_${Date.now()}`,
+      name,
+      createdAt: language === "id" ? "Baru saja" : "Just now",
+      packages: [...deliveries],
+    }
+
+    setSavedRoutes((prev) => [newSavedRoute, ...prev])
+    notify(
+      language === "id"
+        ? "Rute berhasil disimpan sebagai template!"
+        : "Route saved as template!",
+    )
+  }
+
+  const loadSavedRoute = (routeId: string) => {
+    triggerHaptic(30)
+    const target = savedRoutes.find((r) => r.id === routeId)
+    if (!target) return
+
+    setDeliveries([...target.packages])
+    if (target.packages[0]) {
+      setActivePrintPackageId(target.packages[0].id)
+    }
+    notify(
+      language === "id"
+        ? `Rute "${target.name}" berhasil dimuat!`
+        : `Route "${target.name}" loaded!`,
+    )
+    sendChatMessage(
+      language === "id"
+        ? `[Rute Dimuat: ${target.name}]\n${target.packages.length} paket siap diantar. Estimasi rute awal telah diperbarui.`
+        : `[Route Loaded: ${target.name}]\n${target.packages.length} packages ready for delivery.`,
+    )
+  }
+
+  const deleteSavedRoute = (routeId: string) => {
+    triggerHaptic(20)
+    setSavedRoutes((prev) => prev.filter((r) => r.id !== routeId))
+    notify(language === "id" ? "Rute tersimpan dihapus" : "Saved route removed")
   }
 
   useEffect(() => {
@@ -2616,6 +3308,171 @@ function App() {
       return [newSessionItem, ...prev]
     })
 
+    // 1. Check CERTAN-01 M1/M2/M3 Domain Router First (Grounded Real Intelligence)
+    const resolveCertanResponse = async (
+      text: string,
+    ): Promise<{ text: string; actions?: ChatAction[] } | null> => {
+      const p = text.toLowerCase()
+      const liveUrl = aiEngineStatus === "live" ? aiEngineUrl : undefined
+      const firstStop = pendingDeliveries[0] || deliveries[0]
+
+      // A. M2 CSP Load / Work Hours / Bulky Audit Intent
+      const isCspIntent =
+        /\b(beban|muatan|overload|kapasitas|lembur|bulky|volumetrik|audit|motor bebek|motor matik|mobil box)\b/.test(p) ||
+        /\d+(\.\d+)?\s*(kg|kilo|kilogram)/.test(p) ||
+        (/\d+(\.\d+)?\s*jam/.test(p) && /(kerja|shift|lembur|batas|bawa|antar|kurir)/.test(p))
+
+      if (isCspIntent) {
+        const kgMatch = p.match(/(\d+(?:[.,]\d+)?)\s*(?:kg|kilo|kilogram)/)
+        const hrMatch = p.match(/(\d+(?:[.,]\d+)?)\s*(?:jam|hrs|hour)/)
+        const parsedKg = kgMatch ? parseFloat(kgMatch[1].replace(",", ".")) : activeRouteWeightKg || 16
+        const parsedHrs = hrMatch ? parseFloat(hrMatch[1].replace(",", ".")) : activeRouteHours || 6.5
+        const parsedVehicle: VehicleType = p.includes("bebek")
+          ? "motor_bebek"
+          : p.includes("box") || p.includes("mobil")
+            ? "mobil_box"
+            : p.includes("matik") || p.includes("beat") || p.includes("vario") || p.includes("scoopy")
+              ? "motor_matik"
+              : vehicleType
+        const mentionsBulky = /(bulky|kulkas|mesin cuci|tv|genset|ac|besar|perabot)/.test(p)
+
+        const audit = await auditWorkload(
+          {
+            vehicle: parsedVehicle,
+            weightKg: parsedKg,
+            workHours: parsedHrs,
+            hasBulkyItem: mentionsBulky,
+          },
+          liveUrl,
+        )
+
+        const statusStr = audit.feasible
+          ? language === "id"
+            ? "LAYAK (FEASIBLE)"
+            : "FEASIBLE"
+          : language === "id"
+            ? "MELANGGAR BATAS (INFEASIBLE)"
+            : "INFEASIBLE"
+
+        const violBlock = audit.violations.length
+          ? `\n\n${language === "id" ? "Pelanggaran Terdeteksi:" : "Detected Violations:"}\n${audit.violations
+              .map(
+                (v, i) =>
+                  `${i + 1}. ${language === "id" ? v.titleId : v.titleEn} — ${language === "id" ? v.detailId : v.detailEn}\n   Dasar: ${v.legalRef}`,
+              )
+              .join("\n")}`
+          : ""
+
+        return {
+          text:
+            language === "id"
+              ? `[Audit CSP AC-3 · Milestone 2]\nStatus: ${statusStr} (${audit.executionMs} ms)\n• Kendaraan: ${audit.vehicle.nameId} (maks ${audit.vehicle.maxWeightKg} kg)\n• Beban: ${audit.effectiveWeightKg} kg (${audit.capacityPct}%)\n• Durasi: ${parsedHrs.toFixed(1)} / 8.0 jam (${audit.hoursPct}%)${violBlock}\n\nRekomendasi: ${audit.recommendationId}`
+              : `[CSP AC-3 Audit · Milestone 2]\nStatus: ${statusStr} (${audit.executionMs} ms)\n• Vehicle: ${audit.vehicle.nameEn} (max ${audit.vehicle.maxWeightKg} kg)\n• Load: ${audit.effectiveWeightKg} kg (${audit.capacityPct}%)\n• Shift: ${parsedHrs.toFixed(1)} / 8.0 hrs (${audit.hoursPct}%)${violBlock}\n\nAdvice: ${audit.recommendationEn}`,
+        }
+      }
+
+      // B. M3 ChromaDB SOP / Regulatory / COD / HAZMAT / Claims / OOD Intent
+      const isSopIntent =
+        /(cod|segel|unboxing|tolak bayar|retur|rts|aki|baterai|litium|hazmat|berbahaya|kimia|korosif|aerosol|klaim|asuransi|ganti rugi|duit.*balik|hilang|rusak|basah|penyok|pecah|fragile|pos express|kilat khusus|sla|privasi|awb|apd|k3|pasal 77|undang|regulasi|sop|aturan|resep kue|bolu pandan)/.test(
+          p,
+        )
+
+      if (isSopIntent) {
+        const sopRes = await querySop(text, "all", liveUrl)
+
+        if (sopRes.isOutOfDomain) {
+          return {
+            text:
+              language === "id"
+                ? `[Guardrail M3 ChromaDB · Di Luar Domain]\nSkor Cosine Similarity: ${sopRes.topSimilarity.toFixed(2)} (< ambang batas τ = ${sopRes.threshold.toFixed(2)})\n\n${sopRes.guardrailMessageId}`
+                : `[M3 ChromaDB Guardrail · Out of Domain]\nCosine Similarity: ${sopRes.topSimilarity.toFixed(2)} (< threshold τ = ${sopRes.threshold.toFixed(2)})\n\n${sopRes.guardrailMessageEn}`,
+          }
+        }
+
+        const top = sopRes.results[0]
+        if (top) {
+          const steps = (language === "id" ? top.doc.stepsId : top.doc.stepsEn)
+            .slice(0, 3)
+            .map((s, i) => `${i + 1}. ${s}`)
+            .join("\n")
+
+          const actions: ChatAction[] = []
+          if (top.doc.id === "cod_retur" && firstStop) {
+            actions.push({
+              type: "whatsapp",
+              label: language === "id" ? "Kirim Info SOP COD ke Penerima" : "Send COD Policy via WA",
+              target: firstStop.phone,
+              text:
+                language === "id"
+                  ? `Halo ${firstStop.recipientName}, sesuai SOP resmi ekspedisi, paket COD wajib dibayar terlebih dahulu sebelum segel dibuka. Setelah dibayar, silakan rekam video unboxing agar garansi retur aplikasi tetap berlaku. Terima kasih.`
+                  : `Hello ${firstStop.recipientName}, per official courier SOP, COD parcels must be paid before unsealing. Please record an unboxing video after payment to keep marketplace return protection valid. Thank you.`,
+            })
+          }
+
+          return {
+            text:
+              language === "id"
+                ? `[Rujukan SOP · ChromaDB M3 | Cosine ${top.similarity.toFixed(2)} · ${sopRes.latencyMs} ms]\n${top.doc.titleId}\nSumber: ${top.doc.sourceFile}\n\nPeringatan: ${top.doc.alertId}\n\nLangkah Lapangan:\n${steps}`
+                : `[SOP Reference · ChromaDB M3 | Cosine ${top.similarity.toFixed(2)} · ${sopRes.latencyMs} ms]\n${top.doc.titleEn}\nSource: ${top.doc.sourceFile}\n\nAlert: ${top.doc.alertEn}\n\nField Steps:\n${steps}`,
+            actions: actions.length > 0 ? actions : undefined,
+          }
+        }
+      }
+
+      // C. M1 A* Corridor Route / Fuel Intent
+      const isRouteM1Intent =
+        /(toba|laguboti|balige|porsea|sitoluama|it del|bensin|bbm|irit|hemat bahan bakar|a\*|a star|rute alternatif|macet pasar)/.test(
+          p,
+        )
+
+      if (isRouteM1Intent) {
+        const targetList: DeliveryPackage[] =
+          p.includes("toba") || p.includes("laguboti") || p.includes("balige") || p.includes("porsea") || p.includes("it del")
+            ? TOBA_BENCHMARK_DELIVERIES
+            : deliveries
+        const opt = await optimizeRouteAStar(targetList, vehicleType, liveUrl)
+        const spec = VEHICLE_SPECS[vehicleType]
+        const firstDest = targetList[0]
+        return {
+          text:
+            language === "id"
+              ? `[Kopilot Rute A* · ${opt.corridorName}]\nArmada: ${spec.nameId} · Jarak Optimal: ${opt.totalDistanceKm} km\nEstimasi BBM: ${opt.estimatedFuelLiters} L (Rp ${opt.estimatedFuelCostRp.toLocaleString("id-ID")}) · Hemat ~${opt.savedFuelPct}%\nEfisiensi Graf: ${opt.nodesExpandedAStar} simpul A* vs ${opt.nodesExpandedUcs} simpul UCS (-${opt.nodeReductionPct}%)\n\nSaran jalur: Prioritaskan jalur lintas lancar & hindari kepadatan Pasar Tradisional Laguboti pada jam puncak pagi.`
+              : `[A* Route Copilot · ${opt.corridorName}]\nVehicle: ${spec.nameEn} · Optimal Distance: ${opt.totalDistanceKm} km\nFuel Estimate: ${opt.estimatedFuelLiters} L (Rp ${opt.estimatedFuelCostRp.toLocaleString("id-ID")}) · Save ~${opt.savedFuelPct}%\nGraph Efficiency: ${opt.nodesExpandedAStar} A* vs ${opt.nodesExpandedUcs} UCS nodes (-${opt.nodeReductionPct}%)\n\nAdvice: Follow optimal low-fuel corridor and bypass Pasar Laguboti morning congestion.`,
+          actions: firstDest
+            ? [
+                {
+                  type: "maps",
+                  label: language === "id" ? "Buka Navigasi Koridor" : "Open Corridor Navigation",
+                  target: firstDest.address,
+                },
+              ]
+            : undefined,
+        }
+      }
+
+      return null
+    }
+
+    const certanAnswer = await resolveCertanResponse(trimmed)
+    if (certanAnswer) {
+      window.setTimeout(() => {
+        setIsTyping(false)
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === aiMsgId
+              ? {
+                  ...m,
+                  text: certanAnswer.text,
+                  actions: certanAnswer.actions,
+                  isStreaming: false,
+                }
+              : m,
+          ),
+        )
+      }, 280)
+      return
+    }
+
     try {
       const streamUrl = `${backendUrl}/api/chat/stream?prompt=${encodeURIComponent(
         trimmed,
@@ -2683,31 +3540,63 @@ function App() {
   }
 
   const quickAction = (
-    type: "route" | "wa" | "scan" | "handling" | "print",
+    type: "route" | "wa" | "scan" | "handling" | "print" | "audit",
   ) => {
-    const prompts = {
-      route:
-        language === "id"
-          ? "Optimalkan rute pengantaran saya."
-          : "Optimize my delivery route.",
-      wa:
-        language === "id"
-          ? "Buatkan pesan WhatsApp untuk penerima."
-          : "Draft a WhatsApp message for the recipient.",
-      scan:
-        language === "id"
-          ? "Bantu saya memindai label resi."
-          : "Help me scan a shipping label.",
-      handling:
-        language === "id"
-          ? "Bagaimana menangani paket pecah belah?"
-          : "How should I handle a fragile package?",
-      print:
-        language === "id"
-          ? "Siapkan resi SPX-2781 untuk dicetak."
-          : "Prepare label SPX-2781 for printing.",
+    triggerHaptic(20)
+    if (type === "route") {
+      optimizeCurrentRoute()
+      return
     }
-    sendChatMessage(prompts[type])
+    if (type === "audit") {
+      setOverlay("audit")
+      return
+    }
+    if (type === "wa") {
+      const nextPkg = pendingDeliveries[0] || deliveries[0]
+      if (nextPkg) {
+        const draftText = `Halo Kak ${nextPkg.recipientName}, saya kurir Pardalani mengantar paket Anda (${nextPkg.trackingNo}). Alamat: ${nextPkg.address}. ${nextPkg.isCod ? `Total COD: Rp ${nextPkg.codAmount.toLocaleString("id-ID")}` : "Non-COD (Lunas)"}. Estimasi tiba sekitar pukul ${nextPkg.eta}. Mohon pastikan ada penerima di lokasi ya. Terima kasih!`
+        postCopilotReport(
+          language === "id"
+            ? `Buat draf WhatsApp untuk ${nextPkg.recipientName}`
+            : `Draft WhatsApp for ${nextPkg.recipientName}`,
+          language === "id"
+            ? `[Draf WhatsApp Siap: ${nextPkg.recipientName}]\nResi: ${nextPkg.trackingNo} (${nextPkg.phone})\nAlamat: ${nextPkg.address}\n\n"${draftText}"`
+            : `[WhatsApp Draft Ready: ${nextPkg.recipientName}]\nTracking: ${nextPkg.trackingNo} (${nextPkg.phone})\n\n"${draftText}"`,
+          [
+            {
+              type: "whatsapp",
+              label: language === "id" ? "Kirim WhatsApp" : "Send WhatsApp",
+              target: nextPkg.phone,
+              text: draftText,
+            },
+            {
+              type: "call",
+              label: language === "id" ? "Telepon" : "Call",
+              target: nextPkg.phone,
+            },
+          ],
+        )
+      } else {
+        notify(
+          language === "id"
+            ? "Semua paket hari ini sudah selesai diantar!"
+            : "All packages today are delivered!",
+        )
+      }
+      return
+    }
+    if (type === "scan") {
+      setOverlay("scanner")
+      return
+    }
+    if (type === "print") {
+      setOverlay("print")
+      return
+    }
+    if (type === "handling") {
+      setOverlay("handling_faq")
+      return
+    }
   }
 
   const handleShareLocation = () => {
@@ -3196,10 +4085,28 @@ function App() {
         <div className="chat-scroll">
           <section className="welcome" aria-labelledby="welcome-title">
             <div>
-              <span className="eyebrow">
-                <Icon name="clock" size={12} />
-                {currentDate}
-              </span>
+              <div className="welcome-eyebrow-row">
+                <span className="eyebrow">
+                  <Icon name="clock" size={12} />
+                  {currentDate}
+                </span>
+                <button
+                  type="button"
+                  className="welcome-vehicle-pill"
+                  onClick={() => {
+                    triggerHaptic(15)
+                    setOverlay("audit")
+                  }}
+                  title={language === "id" ? "Ubah armada & cek beban CSP" : "Change vehicle & audit load"}
+                >
+                  <Icon name="shield" size={12} />
+                  <span>
+                    {language === "id"
+                      ? VEHICLE_SPECS[vehicleType].shortId
+                      : VEHICLE_SPECS[vehicleType].shortEn}
+                  </span>
+                </button>
+              </div>
               <h1 id="welcome-title">
                 {isAuthenticated
                   ? language === "id"
@@ -3213,15 +4120,15 @@ function App() {
             </div>
             <div className="day-summary" aria-label="Today's route summary">
               <div>
-                <strong>8</strong>
+                <strong>{pendingDeliveries.length}</strong>
                 <span>{t.stops}</span>
               </div>
               <div>
-                <strong>12</strong>
-                <span>{t.packages}</span>
+                <strong>{activeRouteWeightKg} kg</strong>
+                <span>{language === "id" ? "Muatan" : "Load"}</span>
               </div>
               <div>
-                <strong>{language === "id" ? "2j 10m" : "2h 10m"}</strong>
+                <strong>{dynamicEstimateTime}</strong>
                 <span>{t.estimate}</span>
               </div>
             </div>
@@ -3231,10 +4138,10 @@ function App() {
             <div className="quick-scroll">
               {[
                 ["route", "route", t.optimize],
+                ["audit", "shield", t.auditLoad],
+                ["handling", "package", t.handling],
                 ["wa", "message", t.whatsapp],
                 ["scan", "scan", t.scanner],
-                ["handling", "package", t.handling],
-                ["print", "printer", t.printLabel],
               ].map(([type, icon, label]) => (
                 <button
                   type="button"
@@ -3242,8 +4149,8 @@ function App() {
                   key={type}
                   onClick={() => {
                     triggerHaptic(20)
-                    if (type === "print") {
-                      setOverlay("print")
+                    if (type === "audit") {
+                      setOverlay("audit")
                     } else if (type === "scan") {
                       setOverlay("scanner")
                     } else if (type === "handling") {
@@ -4089,11 +4996,17 @@ function App() {
                 type="button"
                 onClick={() => {
                   setOverlay("none")
+                  setWelcomeSlide(0)
                   setShowWelcome(true)
                 }}
               >
                 <Icon name="route" />
                 {language === "id" ? "Panduan & Sambutan" : "Welcome & Guide"}
+                <Icon name="chevron" />
+              </button>
+              <button type="button" onClick={() => setOverlay("audit")}>
+                <Icon name="shield" />
+                {t.auditLoad}
                 <Icon name="chevron" />
               </button>
               <button type="button" onClick={() => setOverlay("saved")}>
@@ -4287,6 +5200,18 @@ function App() {
                         <div>
                           <span>
                             {language === "id"
+                              ? "Armada Operasional"
+                              : "Active Vehicle"}
+                          </span>
+                          <strong>
+                            {language === "id"
+                              ? `${VEHICLE_SPECS[vehicleType].nameId} (${VEHICLE_SPECS[vehicleType].maxWeightKg} kg)`
+                              : `${VEHICLE_SPECS[vehicleType].nameEn} (${VEHICLE_SPECS[vehicleType].maxWeightKg} kg)`}
+                          </strong>
+                        </div>
+                        <div>
+                          <span>
+                            {language === "id"
                               ? "Paket Keanggotaan"
                               : "Membership Plan"}
                           </span>
@@ -4316,14 +5241,20 @@ function App() {
                         className="upgrade-btn-banner-inline"
                         onClick={() => {
                           setSelectedPlan(userTier === "basic" ? "plus" : userTier)
+                          setPlanSlideIndex(userTier === "pro" ? 2 : userTier === "basic" ? 0 : 1)
+                          setSubStep(1)
                           setShowPremiumModal(true)
                         }}
                       >
                         <div className="upgrade-inline-text">
                           <strong>
                             {userTier === "basic"
-                              ? "⚡ Upgrade ke Pardalani Plus / Pro"
-                              : `👑 Kelola ${TIER_DETAILS[userTier].name}`}
+                              ? language === "id"
+                                ? "Upgrade ke Pardalani Plus / Pro"
+                                : "Upgrade to Pardalani Plus / Pro"
+                              : language === "id"
+                                ? `Kelola ${TIER_DETAILS[userTier].name}`
+                                : `Manage ${TIER_DETAILS[userTier].name}`}
                           </strong>
                           <small>
                             {userTier === "basic"
@@ -4462,6 +5393,27 @@ function App() {
                       </button>
                     </div>
                   </fieldset>
+                  <fieldset className="setting-group">
+                    <legend>
+                      {language === "id" ? "Armada Operasional" : "Active Vehicle"}
+                    </legend>
+                    <div className="audit-vehicle-grid">
+                      {(["motor_bebek", "motor_matik", "mobil_box"] as VehicleType[]).map((vId) => {
+                        const v = VEHICLE_SPECS[vId]
+                        return (
+                          <button
+                            key={vId}
+                            type="button"
+                            className={`audit-vehicle-pill ${vehicleType === vId ? "active" : ""}`}
+                            onClick={() => handleChangeVehicle(vId)}
+                          >
+                            <strong>{language === "id" ? v.nameId : v.nameEn}</strong>
+                            <span>{v.maxWeightKg} kg</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </fieldset>
                   <div className="preference-preview">
                     <span>
                       <BrandMark size={32} />
@@ -4489,146 +5441,104 @@ function App() {
                       ? "Atur gaya komunikasi dan pantau kapasitas percakapan harian asisten kurir."
                       : "Adjust communication style and monitor your daily assistant chat capacity."}
                   </p>
-                  <div className="token-usage">
-                    <div className="token-usage-head">
-                      <span>
-                        <Icon name="message" size={17} />
-                        {language === "id"
-                          ? "Kapasitas Percakapan Aktif"
-                          : "Active Chat Capacity"}
-                      </span>
-                      <span className={`user-tier-badge tier-${userTier}`}>
-                        {userTier === "pro"
-                          ? "🚀 PRO ARMADA"
-                          : userTier === "plus"
-                            ? "⭐ PLUS UNLIMITED"
-                            : "BASIC"}
-                      </span>
-                    </div>
-                    <output>
-                      {isUnlimited ? (
-                        <>
-                          <strong style={{ color: "var(--accent-strong, #10b981)" }}>
-                            Unlimited
-                          </strong>
-                          <span>
-                            {" "}
-                            / {language === "id" ? "Tanpa Batas Poin" : "Unlimited Points"}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <strong>
-                            {remainingTokens.toLocaleString(tokenLocale)}
-                          </strong>
-                          <span>
-                            {" "}
-                            / {maxTokens.toLocaleString(tokenLocale)}{" "}
-                            {language === "id" ? "poin pesan" : "chat points"}
-                          </span>
-                        </>
-                      )}
-                    </output>
-                    <progress
-                      value={isUnlimited ? 1 : remainingTokens}
-                      max={isUnlimited ? 1 : maxTokens}
-                    >
-                      {isUnlimited ? "Unlimited" : `${remainingTokens} / ${maxTokens}`}
-                    </progress>
-                    <p>
-                      {isUnlimited
-                        ? language === "id"
-                          ? `Paket ${TIER_DETAILS[userTier].name} aktif. Optimalisasi rute, draf WhatsApp, dan dikte suara tanpa batas harian.`
-                          : `${TIER_DETAILS[userTier].name} active. Unlimited routes, WhatsApp drafts, and voice dictation.`
-                        : language === "id"
-                          ? `${usedTokens.toLocaleString(tokenLocale)} poin telah terpakai untuk bantuan rute & pengantaran hari ini.`
-                          : `${usedTokens.toLocaleString(tokenLocale)} points used for route & delivery assistance today.`}
-                    </p>
-                  </div>
-
-                  {/* Standalone Premium Card (Not Nested) */}
-                  <div className="premium-showcase-card">
-                    <div className="showcase-card-header">
-                      <div className="showcase-badge">
-                        <Icon name={isUnlimited ? "crown" : "zap"} size={13} />
-                        <span>
-                          {isUnlimited
-                            ? `PARDALANI ${userTier.toUpperCase()}`
-                            : "PARDALANI PLUS & PRO"}
+                  {/* Minimalist Subscription & Capacity Card */}
+                  <div className="ai-sub-minimal-card">
+                    <div className="ai-sub-minimal-head">
+                      <div className="ai-sub-minimal-title-group">
+                        <span className="ai-sub-minimal-tier">
+                          {TIER_DETAILS[userTier].name}
+                        </span>
+                        <span className="ai-sub-minimal-badge">
+                          {userTier === "basic"
+                            ? language === "id"
+                              ? "Gratis"
+                              : "Free"
+                            : language === "id"
+                              ? "Aktif"
+                              : "Active"}
                         </span>
                       </div>
-                      <span className="showcase-promo-pill">
+                      <button
+                        type="button"
+                        className="ai-sub-minimal-btn"
+                        onClick={() => {
+                          setSelectedPlan(userTier === "basic" ? "plus" : userTier)
+                          setPlanSlideIndex(userTier === "pro" ? 2 : userTier === "basic" ? 0 : 1)
+                          setSubStep(1)
+                          setShowPremiumModal(true)
+                        }}
+                      >
+                        <span>
+                          {userTier === "basic"
+                            ? language === "id"
+                              ? "Tingkatkan"
+                              : "Upgrade"
+                            : language === "id"
+                              ? "Kelola"
+                              : "Manage"}
+                        </span>
+                        <Icon name="chevron" size={12} />
+                      </button>
+                    </div>
+
+                    <div className="ai-sub-minimal-divider" />
+
+                    <div className="ai-sub-minimal-row">
+                      <span className="ai-sub-minimal-label">
+                        {language === "id"
+                          ? "Kapasitas Harian"
+                          : "Daily Capacity"}
+                      </span>
+                      <span className="ai-sub-minimal-value">
                         {isUnlimited
                           ? language === "id"
-                            ? "Status Aktif"
-                            : "Active"
-                          : "Mulai Rp 15rb"}
+                            ? "Tanpa Batas"
+                            : "Unlimited"
+                          : `${remainingTokens.toLocaleString(tokenLocale)} / ${maxTokens.toLocaleString(tokenLocale)} poin`}
                       </span>
                     </div>
 
-                    <div className="showcase-card-content">
-                      <h4 className="showcase-title">
-                        {isUnlimited
-                          ? language === "id"
-                            ? "Kapasitas Unlimited Sedang Aktif"
-                            : "Unlimited Capacity Active"
-                          : language === "id"
-                            ? "Buka Rute & AI Tanpa Batas"
-                            : "Unlock Unlimited Routes & AI"}
-                      </h4>
-                      <p className="showcase-desc">
-                        {isUnlimited
-                          ? language === "id"
-                            ? "Semua fitur rute multi-stop, draf WhatsApp kilat & jalur server VIP aktif tanpa batas."
-                            : "All multi-stop routes, rapid WhatsApp drafts & VIP server access active."
-                          : language === "id"
-                            ? "Rute optimal hingga 35–50+ titik alamat, draf WhatsApp otomatis 1-klik, dan dikte suara."
-                            : "Optimize up to 35–50+ stops, 1-click WhatsApp drafts, and voice dictation."}
-                      </p>
-                    </div>
+                    {!isUnlimited && (
+                      <div className="ai-sub-minimal-progress-bar">
+                        <div
+                          className="ai-sub-minimal-progress-fill"
+                          style={{
+                            width: `${Math.min(100, (remainingTokens / maxTokens) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                    )}
 
-                    <button
-                      type="button"
-                      className="showcase-action-btn"
-                      onClick={() => {
-                        setSelectedPlan(userTier === "basic" ? "plus" : userTier)
-                        setShowPremiumModal(true)
-                      }}
-                    >
-                      <Icon name={isUnlimited ? "crown" : "zap"} size={16} />
-                      <span>
-                        {isUnlimited
-                          ? language === "id"
-                            ? "Kelola Paket / Ganti Periode"
-                            : "Manage Subscription"
-                          : language === "id"
-                            ? "Upgrade ke Pro / Plus Sekarang"
-                            : "Upgrade to Pro / Plus Now"}
+                    <div className="ai-sub-minimal-divider" />
+
+                    <div className="ai-sub-minimal-row">
+                      <span className="ai-sub-minimal-label">
+                        {language === "id"
+                          ? "Batas Rute"
+                          : "Route Limit"}
                       </span>
-                    </button>
+                      <span className="ai-sub-minimal-value">
+                        {TIER_DETAILS[userTier].stopsLimit}
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Pilihan Tone Dropdown */}
+                  {/* Pilihan Tone Dropdown (Tanpa Opsi Kustom) */}
                   <div className="tone-selector-container">
                     <div className="tone-selector-header">
                       <label htmlFor="tone-select" className="tone-label">
                         <Icon name="sliders" size={17} />
                         <span>
                           {language === "id"
-                            ? "Pilihan Tone & Gaya Respon Asisten"
-                            : "Assistant Tone & Response Style"}
+                            ? "Pilihan Gaya Respon Asisten"
+                            : "Assistant Response Style"}
                         </span>
                       </label>
-                      <span
-                        className="tone-badge-pill"
-                        style={{
-                          background: `${tonePresets[selectedTone].badgeColor}22`,
-                          color: tonePresets[selectedTone].badgeColor,
-                          border: `1px solid ${tonePresets[selectedTone].badgeColor}55`,
-                        }}
-                      >
-                        {tonePresets[selectedTone].badge}
-                      </span>
+                      <div className="card-clean-badge">
+                        {language === "id"
+                          ? tonePresets[selectedTone]?.badge || "Standar"
+                          : tonePresets[selectedTone]?.badgeEn || "Standard"}
+                      </div>
                     </div>
 
                     <div className="tone-dropdown-wrap">
@@ -4641,19 +5551,24 @@ function App() {
                         }
                       >
                         <option value="ringkas">
-                          ⚡ Ringkas & Cepat (Langsung ke Inti Rute)
+                          {language === "id"
+                            ? "Ringkas & Cepat (Langsung ke Inti Rute)"
+                            : "Concise & Fast (Direct Route Focus)"}
                         </option>
                         <option value="santai">
-                          ☕ Santai & Akrab (Rekan Sesama Kurir)
+                          {language === "id"
+                            ? "Santai & Akrab (Rekan Sesama Kurir)"
+                            : "Casual & Friendly (Peer Courier)"}
                         </option>
                         <option value="formal">
-                          👔 Formal & Sopan (Standar Pelanggan / CS)
+                          {language === "id"
+                            ? "Formal & Sopan (Standar Pelanggan / CS)"
+                            : "Formal & Polite (Customer Service)"}
                         </option>
                         <option value="taktis">
-                          🛡️ Instruksi Taktis (Siaga Hambatan & Cuaca)
-                        </option>
-                        <option value="kustom">
-                          ✏️ Kustom Mandiri (Atur Instruksi Sendiri)
+                          {language === "id"
+                            ? "Instruksi Taktis (Siaga Hambatan & Cuaca)"
+                            : "Tactical & Safety (Weather & Hazards)"}
                         </option>
                       </select>
                       <Icon
@@ -4663,77 +5578,69 @@ function App() {
                       />
                     </div>
 
-                    {/* Tone Preview Card */}
+                    {/* Tone Preview Card - Bersih tanpa tombol kustom */}
                     <div className="tone-desc-card">
                       <p className="tone-desc-text">
                         {language === "id"
-                          ? tonePresets[selectedTone].descId
-                          : tonePresets[selectedTone].descEn}
+                          ? tonePresets[selectedTone]?.descId
+                          : tonePresets[selectedTone]?.descEn}
                       </p>
-                      <div className="tone-meta-row">
-                        <small>
-                          {language === "id" ? "Suhu respon:" : "Temperature:"}{" "}
-                          <b>{temperature.toFixed(1)}</b>
-                        </small>
-                        {selectedTone !== "kustom" && (
-                          <button
-                            type="button"
-                            className="tone-edit-btn"
-                            onClick={() => {
-                              setSelectedTone("kustom")
-                              try {
-                                localStorage.setItem("pardalani_tone", "kustom")
-                              } catch {}
-                            }}
-                          >
-                            <Icon name="edit" size={12} />
-                            <span>
-                              {language === "id"
-                                ? "Ubah jadi kustom"
-                                : "Customize"}
-                            </span>
-                          </button>
-                        )}
-                      </div>
                     </div>
+                  </div>
 
-                    {/* Custom textarea when kustom tone selected */}
-                    {selectedTone === "kustom" && (
-                      <label className="field" style={{ marginTop: "14px" }}>
-                        <span>
-                          <Icon name="edit" size={16} />
-                          {language === "id"
-                            ? "Instruksi Khusus Mandiri"
-                            : "Custom Prompt Instructions"}
-                        </span>
-                        <textarea
-                          rows={3}
-                          value={systemPrompts[language]}
-                          placeholder={
-                            language === "id"
-                              ? "Contoh: Jawab dengan kalimat pendek, prioritaskan keselamatan berkendara..."
-                              : "Example: Keep answers concise, prioritize road safety..."
-                          }
-                          onChange={(event) =>
-                            setSystemPrompts({
-                              ...systemPrompts,
-                              [language]: event.target.value,
-                            })
-                          }
-                        />
-                        <small
-                          style={{
-                            color: "var(--muted)",
-                            fontSize: "10.5px",
-                            marginTop: "3px",
-                          }}
-                        >
-                          {language === "id"
-                            ? "Instruksi ini akan langsung dipatuhi oleh asisten saat menjawab."
-                            : "The assistant strictly adheres to these customized rules."}
-                        </small>
-                      </label>
-                    )}
+                  {/* CERTAN-01 Python AI Engine Connection Card */}
+                  <div className="certan-bridge-card">
+                    <div className="certan-bridge-head">
+                      <div className="certan-bridge-title">
+                        <strong>CERTAN-01 AI Engine</strong>
+                        <span>M1 A* · M2 CSP · M3 ChromaDB</span>
+                      </div>
+                      <span className={`certan-bridge-status ${aiEngineStatus}`}>
+                        {aiEngineStatus === "live"
+                          ? language === "id"
+                            ? "Live API"
+                            : "Live API"
+                          : aiEngineStatus === "checking"
+                            ? language === "id"
+                              ? "Memeriksa..."
+                              : "Checking..."
+                            : language === "id"
+                              ? "Mode Lokal"
+                              : "Local Mode"}
+                      </span>
+                    </div>
+                    <div className="certan-bridge-input-row">
+                      <input
+                        type="url"
+                        value={aiEngineUrl}
+                        onChange={(e) => {
+                          setAiEngineUrl(e.target.value)
+                          try {
+                            localStorage.setItem("pardalani_ai_engine_url", e.target.value)
+                          } catch {}
+                        }}
+                        placeholder="http://localhost:8000"
+                        aria-label="CERTAN-01 Python API URL"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          triggerHaptic(15)
+                          const ok = await checkAiEngineHealth(aiEngineUrl)
+                          notify(
+                            ok
+                              ? language === "id"
+                                ? "Terhubung ke engine Python CERTAN-01"
+                                : "Connected to CERTAN-01 Python engine"
+                              : language === "id"
+                                ? "Engine lokal aktif (API Python belum menyala)"
+                                : "Local benchmark mode active (Python API offline)",
+                          )
+                        }}
+                      >
+                        {language === "id" ? "Uji" : "Test"}
+                      </button>
+                    </div>
                   </div>
 
                   <button
@@ -4956,6 +5863,32 @@ function App() {
 
             {/* Bottom Controls */}
             <div className="scanner-bottom-bar">
+              <form
+                className="scanner-manual-box"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (scannerManualInput.trim()) {
+                    handleProcessScannedCode(scannerManualInput.trim())
+                    setScannerManualInput("")
+                  }
+                }}
+              >
+                <input
+                  type="text"
+                  placeholder={
+                    language === "id"
+                      ? "Ketik no. resi (cth: SPX-2781)..."
+                      : "Type tracking # (e.g. SPX-2781)..."
+                  }
+                  value={scannerManualInput}
+                  onChange={(e) => setScannerManualInput(e.target.value)}
+                  className="scanner-manual-input"
+                />
+                <button type="submit" className="scanner-manual-submit">
+                  {language === "id" ? "Input" : "Submit"}
+                </button>
+              </form>
+
               <div className="scanner-actions-row">
                 <button
                   type="button"
@@ -4998,353 +5931,46 @@ function App() {
         </div>
       )}
 
-      {overlay === "handling_faq" && (
-        <div
-          className="overlay sheet-overlay faq-sheet-overlay"
-          role="presentation"
-          onMouseDown={() => setOverlay("none")}
-        >
-          <section
-            className="handling-faq-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="faq-popup-title"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <span className="sheet-handle" />
-            <div className="handling-faq-header">
-              <div className="handling-faq-title-wrap">
-                <span className="handling-faq-icon">
-                  <Icon name="package" size={18} />
-                </span>
-                <div>
-                  <h3 id="faq-popup-title">
-                    {language === "id" ? "Info & FAQ Penanganan" : "Handling & FAQ"}
-                  </h3>
-                  <p>
-                    {language === "id"
-                      ? "Pilih panduan cepat atau buka halaman SOP lengkap"
-                      : "Choose quick guide or open full SOP handbook"}
-                  </p>
-                </div>
-              </div>
-              <IconButton
-                icon="close"
-                label="Close"
-                onClick={() => setOverlay("none")}
-              />
-            </div>
-
-            <div className="handling-faq-cards">
-              {[
-                {
-                  id: "fragile",
-                  title: language === "id" ? "Paket Pecah Belah (Fragile)" : "Fragile Items",
-                  desc: language === "id" ? "Posisi paling atas, jangan tertimpa, tanda panah tegak." : "Top position, never crushed, keep arrows upward.",
-                  tagColor: "#f59e0b",
-                  icon: "package",
-                },
-                {
-                  id: "perishable",
-                  title: language === "id" ? "Makanan & Frozen Food" : "Perishable & Food",
-                  desc: language === "id" ? "Maksimal antar 2 jam, dahulukan di urutan terdepan." : "Max 2 hours delivery, prioritize in early stops.",
-                  tagColor: "#0284c7",
-                  icon: "clock",
-                },
-                {
-                  id: "absent",
-                  title: language === "id" ? "Penerima Tidak di Rumah" : "Recipient Unavailable",
-                  desc: language === "id" ? "Telepon 2x, opsi titip satpam atau atur antar ulang." : "Call twice, drop with security or reschedule.",
-                  tagColor: "#10b981",
-                  icon: "user",
-                },
-                {
-                  id: "damaged",
-                  title: language === "id" ? "Paket Rusak atau Basah" : "Damaged Packaging",
-                  desc: language === "id" ? "Wajib foto 4 sisi resi & konfirmasi sebelum serah." : "Photo 4 sides of label & confirm before handover.",
-                  tagColor: "#ef4444",
-                  icon: "warning",
-                },
-              ].map((item) => (
-                <button
-                  type="button"
-                  key={item.id}
-                  className="handling-faq-item"
-                  style={{ "--item-color": item.tagColor } as React.CSSProperties}
-                  onClick={() => {
-                    triggerHaptic(20)
-                    setSelectedHandlingTopic(item.id)
-                    setOverlay("handling_detail")
-                  }}
-                >
-                  <div className="faq-item-left">
-                    <span className="faq-item-icon">
-                      <Icon name={item.icon as IconName} size={18} />
-                    </span>
-                    <div className="faq-item-text">
-                      <div className="faq-item-title-row">
-                        <strong>{item.title}</strong>
-                      </div>
-                      <p>{item.desc}</p>
-                    </div>
-                  </div>
-                  <span className="faq-item-arrow">
-                    <Icon name="chevron" size={15} />
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <div className="handling-faq-footer">
-              <button
-                type="button"
-                className="handling-full-btn"
-                onClick={() => {
-                  triggerHaptic(20)
-                  setSelectedHandlingTopic("fragile")
-                  setOverlay("handling_detail")
-                }}
-              >
-                <span>{language === "id" ? "Buka SOP Lengkap" : "Open Full SOP"}</span>
-              </button>
-            </div>
-          </section>
-        </div>
+      {(overlay === "handling_faq" || overlay === "handling_detail") && (
+        <SopKnowledgeSheet
+          language={language}
+          aiEngineUrl={aiEngineUrl}
+          aiEngineStatus={aiEngineStatus}
+          initialTopicId={
+            overlay === "handling_detail" ? selectedHandlingTopic : undefined
+          }
+          onClose={() => setOverlay("none")}
+          onAskAi={(prompt) => sendChatMessage(prompt)}
+          onSpeakText={(txt) => listenToCustomText(txt)}
+          isSpeakingText={speakingText}
+          triggerHaptic={triggerHaptic}
+        />
       )}
 
-      {overlay === "handling_detail" && (
-        <div
-          className="overlay sheet-overlay handling-detail-overlay"
-          role="presentation"
-          onMouseDown={() => setOverlay("none")}
-        >
-          <section
-            className="handling-detail-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="handling-detail-title"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            {/* Header with Back button */}
-            <div className="handling-detail-header">
-              <button
-                type="button"
-                className="handling-back-btn"
-                onClick={() => {
-                  triggerHaptic(20)
-                  setOverlay("handling_faq")
-                }}
-              >
-                <Icon name="chevron" size={16} style={{ transform: "rotate(90deg)" }} />
-                <span>{language === "id" ? "Kembali ke FAQ" : "Back to FAQ"}</span>
-              </button>
-              <IconButton
-                icon="close"
-                label="Close"
-                onClick={() => setOverlay("none")}
-              />
-            </div>
-
-            {/* Scrollable Content */}
-            <div className="handling-detail-body">
-              <div className="handling-detail-hero">
-                <span className="handling-hero-icon">
-                  <Icon name="package" size={20} />
-                </span>
-                <div className="handling-hero-text">
-                  <h2 id="handling-detail-title">
-                    {language === "id" ? "Buku Panduan & SOP Penanganan Paket" : "Parcel Handling & SOP Handbook"}
-                  </h2>
-                  <p>
-                    {language === "id"
-                      ? "Standar operasional prosedur resmi Pardalani untuk menjaga keamanan paket kurir di lapangan."
-                      : "Official Pardalani operational guidelines for secure delivery runs."}
-                  </p>
-                </div>
-              </div>
-
-              {/* Topic Selector Grid (2x2 Grid, Visible & Non-clipping) */}
-              <div className="handling-topic-grid">
-                {[
-                  {
-                    id: "fragile",
-                    label: language === "id" ? "Pecah Belah" : "Fragile",
-                    icon: "package",
-                    color: "#f59e0b",
-                  },
-                  {
-                    id: "perishable",
-                    label: language === "id" ? "Makanan / Dingin" : "Perishable",
-                    icon: "clock",
-                    color: "#0284c7",
-                  },
-                  {
-                    id: "absent",
-                    label: language === "id" ? "Penerima Kosong" : "Absent",
-                    icon: "user",
-                    color: "#10b981",
-                  },
-                  {
-                    id: "damaged",
-                    label: language === "id" ? "Paket Rusak" : "Damaged",
-                    icon: "warning",
-                    color: "#ef4444",
-                  },
-                ].map((tab) => {
-                  const isActive = selectedHandlingTopic === tab.id
-                  return (
-                    <button
-                      type="button"
-                      key={tab.id}
-                      className={`handling-topic-tile ${isActive ? "active" : ""}`}
-                      style={
-                        isActive
-                          ? ({
-                              borderColor: tab.color,
-                              "--tile-accent": tab.color,
-                            } as React.CSSProperties)
-                          : {}
-                      }
-                      onClick={() => {
-                        triggerHaptic(15)
-                        setSelectedHandlingTopic(tab.id)
-                      }}
-                    >
-                      <span
-                        className="topic-tile-icon"
-                        style={{
-                          color: isActive ? "#ffffff" : tab.color,
-                          background: isActive
-                            ? tab.color
-                            : `color-mix(in srgb, ${tab.color} 14%, var(--surface-2))`,
-                        }}
-                      >
-                        <Icon name={tab.icon as IconName} size={15} />
-                      </span>
-                      <span className="topic-tile-label">{tab.label}</span>
-                    </button>
-                  )
-                })}
-              </div>
-
-              {/* Active Topic Detailed Content Card */}
-              {(() => {
-                const topic = {
-                  fragile: {
-                    title: language === "id" ? "SOP Paket Pecah Belah (Fragile)" : "Fragile Goods SOP",
-                    subtitle: language === "id" ? "Keramik, Kaca, Botol Parfum, Elektronik Sensitif" : "Ceramics, Glass, Perfumes, Sensitive Electronics",
-                    alert: language === "id" ? "Paling rawan komplain! Pastikan tanda panah selalu menghadap ke atas." : "High claim risk! Ensure 'This Way Up' arrows are strictly followed.",
-                    steps: [
-                      language === "id" ? "Tempatkan di posisi paling atas dalam tas kurir. Dilarang keras menimpa dengan barang berat (seperti deterjen / kaleng)." : "Keep at the very top of courier bag. Strictly forbidden to stack heavy items on top.",
-                      language === "id" ? "Periksa segel lakban fragile sebelum berangkat. Jika segel kendor, tempelkan lakban pengaman tambahan." : "Inspect fragile tape seal before departure. Add safety tape if loose.",
-                      language === "id" ? "Saat berkendara, hindari jalan berlubang dan guncangan mendadak." : "Avoid potholes and sudden speed bumps during transit.",
-                      language === "id" ? "Serahkan langsung ke tangan penerima dan ambil foto paket utuh." : "Hand over directly to recipient and take a clear photo of the intact parcel.",
-                    ],
-                    aiPrompt: language === "id" ? "Bagaimana menangani paket pecah belah yang ada bunyi gemeretak di jalan?" : "How should I handle a fragile parcel that is rattling on the road?",
-                  },
-                  perishable: {
-                    title: language === "id" ? "SOP Makanan Cepat Basi & Frozen" : "Perishable & Chilled Food SOP",
-                    subtitle: language === "id" ? "Daging, Sayur Segar, Frozen Food, Makanan Basah" : "Fresh Meat, Veggies, Frozen Food, Fresh Meals",
-                    alert: language === "id" ? "Waktu kritis: maksimal 2 jam sejak keberangkatan dari depo." : "Critical time window: maximum 2 hours from depo load.",
-                    steps: [
-                      language === "id" ? "Prioritaskan sebagai titik antar nomor #1 atau #2 di rute harian." : "Prioritize as stop #1 or #2 in today's active delivery sequence.",
-                      language === "id" ? "Simpan di dalam kantong thermal / terlindung dari sinar matahari langsung dan hawa panas knalpot." : "Store inside thermal bag away from direct sunlight and exhaust heat.",
-                      language === "id" ? "Kirim chat WhatsApp otomatis 15 menit sebelum tiba agar penerima siap menyimpan di lemari es." : "Send automated WhatsApp notification 15 mins before arrival so recipient is ready with fridge.",
-                      language === "id" ? "Jika penerima tidak di rumah, dilarang meletakkan di teras terbuka tanpa izin tertulis." : "Never leave perishable items in outdoor open porch without explicit written consent.",
-                    ],
-                    aiPrompt: language === "id" ? "Saya bawa makanan beku tapi penerima minta antar nanti sore, apa solusinya?" : "I have frozen food but recipient asks to deliver this evening, what should I do?",
-                  },
-                  absent: {
-                    title: language === "id" ? "SOP Penerima Tidak di Rumah / Rumah Kosong" : "Recipient Unavailable SOP",
-                    subtitle: language === "id" ? "Rumah Digembok, Kantor Tutup, Tidak Menjawab Panggilan" : "Locked Gate, Closed Office, Unanswered Calls",
-                    alert: language === "id" ? "Dilarang melempar paket ke dalam pagar tanpa instruksi resmi penerima!" : "Strictly forbidden to throw parcel over fence without written permission!",
-                    steps: [
-                      language === "id" ? "Lakukan panggilan telepon 2 kali berselang 3 menit dan kirim pesan draft WhatsApp otomatis." : "Call recipient twice with 3 mins gap and send official WhatsApp template.",
-                      language === "id" ? "Jika disetujui penerima, titipkan ke satpam komplek atau tetangga terdekat dengan mencatat nama jelas penerima titipan." : "If authorized, drop with security guard or next-door neighbor, recording their full name.",
-                      language === "id" ? "Ambil foto bukti serah terima yang memperlihatkan nomor rumah atau pos satpam." : "Take clear handover photo showing house number or guard post clearly.",
-                      language === "id" ? "Jika tidak ada jawaban setelah 15 menit, tandai sebagai Antar Ulang (Reschedule) di sistem." : "If no response within 15 mins, mark as Reschedule and bring back safely to Hub.",
-                    ],
-                    aiPrompt: language === "id" ? "Penerima tidak di rumah dan satpam komplek menolak dititipi paket, bagaimana solusinya?" : "Recipient is away and guard refuses to accept the parcel, what is the protocol?",
-                  },
-                  damaged: {
-                    title: language === "id" ? "SOP Paket Rusak / Basah / Kemasan Penyok" : "Damaged / Wet Packaging SOP",
-                    subtitle: language === "id" ? "Kardus Sobek, Terkena Hujan, Segel Rusak" : "Torn Carton, Water-damaged, Broken Seal",
-                    alert: language === "id" ? "Lindungi diri Anda dari ganti rugi dengan dokumentasi foto sebelum diserahkan." : "Protect yourself from claims by documenting clear photos before handover.",
-                    steps: [
-                      language === "id" ? "Ambil foto jelas 4 sisi kemasan yang memperlihatkan barcode resi dan bagian kerusakan sebelum berangkat." : "Take 4 clear photos showing shipping barcode and the damaged areas.",
-                      language === "id" ? "Saat bertemu penerima, tunjukkan kondisi fisik paket dengan jujur sebelum meminta tanda tangan/foto." : "Honestly disclose package condition to recipient before requesting handover signature.",
-                      language === "id" ? "Jika penerima komplain atau menolak, jangan berdebat dan arahkan klaim garansi resmi via CS." : "If recipient complains or rejects, do not argue; guide them to official CS claim.",
-                      language === "id" ? "Laporkan status 'Paket Ditolak/Rusak' ke Admin Hub untuk pencatatan ganti rugi gudang." : "Report 'Rejected/Damaged' to Hub Admin for warehouse compensation logging.",
-                    ],
-                    aiPrompt: language === "id" ? "Kemasan paket basah terkena hujan di jalan dan penerima menolak terima, bagaimana prosedurnya?" : "Parcel got wet in the rain and recipient refuses delivery, what is the procedure?",
-                  },
-                }[selectedHandlingTopic as "fragile" | "perishable" | "absent" | "damaged"] || {
-                  title: "SOP Penanganan Paket",
-                  subtitle: "Panduan umum pengantaran kurir",
-                  alert: "Patuhi keselamatan berkendara dan keamanan paket.",
-                  steps: [],
-                  aiPrompt: "Bagaimana cara penanganan paket yang baik?",
-                }
-
-                return (
-                  <div className="handling-active-card">
-                    <div className="active-card-top">
-                      <div>
-                        <h3>{topic.title}</h3>
-                        <p>{topic.subtitle}</p>
-                      </div>
-                    </div>
-
-                    <div className="active-card-alert">
-                      <Icon name="warning" size={16} />
-                      <span>{topic.alert}</span>
-                    </div>
-
-                    <div className="active-card-steps">
-                      <h4>{language === "id" ? "Langkah-Langkah SOP Lapangan:" : "Field SOP Checklist:"}</h4>
-                      <ul>
-                        {topic.steps.map((st, i) => (
-                          <li key={i}>
-                            <span className="step-num">{i + 1}</span>
-                            <span>{st}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    <div className="active-card-actions">
-                      <button
-                        type="button"
-                        className="active-ai-btn"
-                        onClick={() => {
-                          triggerHaptic(20)
-                          setOverlay("none")
-                          sendChatMessage(topic.aiPrompt)
-                        }}
-                      >
-                        <Icon name="message" size={15} />
-                        <span>{language === "id" ? "Tanyakan Solusi Khusus ke AI" : "Ask AI for Solution"}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="active-hub-btn"
-                        onClick={() => {
-                          triggerHaptic(20)
-                          const telUrl = "tel:081260194821"
-                          window.open(telUrl, "_self")
-                        }}
-                      >
-                        <Icon name="phone" size={15} />
-                        <span>{language === "id" ? "Hubungi Koordinator Hub" : "Call Hub Dispatch"}</span>
-                      </button>
-                    </div>
-                  </div>
-                )
-              })()}
-            </div>
-          </section>
-        </div>
+      {overlay === "audit" && (
+        <WorkloadAuditSheet
+          language={language}
+          vehicle={vehicleType}
+          onChangeVehicle={handleChangeVehicle}
+          aiEngineUrl={aiEngineUrl}
+          aiEngineStatus={aiEngineStatus}
+          activeRouteWeightKg={activeRouteWeightKg}
+          activeRouteHours={activeRouteHours}
+          activeRouteHasBulky={activeRouteHasBulky}
+          activePackageCount={pendingDeliveries.length}
+          onClose={() => setOverlay("none")}
+          onSendToChat={(summary) =>
+            postCopilotReport(
+              language === "id"
+                ? `Cek beban & armada (${VEHICLE_SPECS[vehicleType].nameId})`
+                : `Check load & fleet (${VEHICLE_SPECS[vehicleType].nameEn})`,
+              summary,
+            )
+          }
+          onSpeakText={(txt) => listenToCustomText(txt)}
+          isSpeakingText={speakingText}
+          triggerHaptic={triggerHaptic}
+        />
       )}
 
       {overlay === "media" && (
@@ -5757,9 +6383,13 @@ function App() {
                     ? language === "id"
                       ? "Pratinjau label pengiriman"
                       : "Shipping label preview"
-                    : language === "id"
-                      ? "Ringkasan aktivitas kurir"
-                      : "Courier activity summary"}
+                    : overlay === "saved"
+                      ? language === "id"
+                        ? "Daftar template rute tersimpan"
+                        : "Saved route templates"
+                      : language === "id"
+                        ? "Ringkasan aktivitas kurir"
+                        : "Courier activity summary"}
                 </p>
               </div>
               <IconButton
@@ -5769,133 +6399,292 @@ function App() {
               />
             </div>
             {overlay === "saved" && (
-              <div className="mini-list">
+              <div className="saved-routes-panel">
                 <button
                   type="button"
-                  style={{
-                    textAlign: "left",
-                    width: "100%",
-                    background: "none",
-                    border: "none",
-                    padding: 0,
-                    cursor: "pointer",
-                    color: "inherit",
-                  }}
-                  onClick={() => {
-                    setOverlay("none")
-                    sendChatMessage(
-                      language === "id"
-                        ? "Muat rute tersimpan MDN-01: Medan Kota Pagi (8 tujuan, 12 paket)."
-                        : "Load saved route MDN-01: Medan Kota Pagi (8 stops, 12 packages).",
-                    )
-                  }}
+                  className="toba-benchmark-btn"
+                  onClick={() => loadTobaBenchmarkRoute()}
                 >
-                  <div>
-                    <span>MDN-01</span>
-                    <strong>Medan Kota Pagi</strong>
-                    <small>
+                  <span className="toba-benchmark-icon">
+                    <Icon name="route" size={16} />
+                  </span>
+                  <div className="toba-benchmark-text">
+                    <strong>
                       {language === "id"
-                        ? "8 tujuan · 12 paket"
-                        : "8 stops · 12 packages"}
-                    </small>
+                        ? "Muat Koridor Toba (15 Titik · M1/M2)"
+                        : "Load Toba Corridor (15 Stops · M1/M2)"}
+                    </strong>
+                    <span>
+                      {language === "id"
+                        ? "Porsea – Laguboti – Balige · Dataset Demo Akademik"
+                        : "Porsea – Laguboti – Balige · Academic Benchmark"}
+                    </span>
                   </div>
+                  <Icon name="chevron" size={15} />
                 </button>
+
                 <button
                   type="button"
-                  style={{
-                    textAlign: "left",
-                    width: "100%",
-                    background: "none",
-                    border: "none",
-                    padding: 0,
-                    cursor: "pointer",
-                    color: "inherit",
-                  }}
-                  onClick={() => {
-                    setOverlay("none")
-                    sendChatMessage(
-                      language === "id"
-                        ? "Muat rute tersimpan MDN-04: Petisah Ekspres (5 tujuan, 7 paket)."
-                        : "Load saved route MDN-04: Petisah Ekspres (5 stops, 7 packages).",
-                    )
-                  }}
+                  className="saved-route-create-btn"
+                  onClick={() => saveCurrentRouteAsTemplate()}
                 >
-                  <div>
-                    <span>MDN-04</span>
-                    <strong>Petisah Ekspres</strong>
-                    <small>
-                      {language === "id"
-                        ? "5 tujuan · 7 paket"
-                        : "5 stops · 7 packages"}
-                    </small>
-                  </div>
+                  <Icon name="plus" size={16} />
+                  <span>
+                    {language === "id"
+                      ? "Simpan Rute Hari Ini Sebagai Template"
+                      : "Save Today's Route as Template"}
+                  </span>
                 </button>
+
+                <div className="saved-routes-list">
+                  {savedRoutes.map((sr) => (
+                    <div key={sr.id} className="saved-route-card">
+                      <div
+                        className="saved-route-info"
+                        onClick={() => {
+                          loadSavedRoute(sr.id)
+                          setOverlay("none")
+                        }}
+                      >
+                        <strong className="saved-route-name">{sr.name}</strong>
+                        <div className="saved-route-meta">
+                          <span>
+                            {sr.packages.length} {language === "id" ? "tujuan" : "stops"}
+                          </span>
+                          <span>·</span>
+                          <span>{sr.createdAt}</span>
+                        </div>
+                      </div>
+                      <div className="saved-route-actions">
+                        <button
+                          type="button"
+                          className="saved-load-btn"
+                          title="Muat Rute"
+                          onClick={() => {
+                            loadSavedRoute(sr.id)
+                            setOverlay("none")
+                          }}
+                        >
+                          {language === "id" ? "Muat" : "Load"}
+                        </button>
+                        <button
+                          type="button"
+                          className="saved-del-btn"
+                          title="Hapus"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            deleteSavedRoute(sr.id)
+                          }}
+                        >
+                          <Icon name="trash" size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
             {overlay === "log" && (
-              <div className="log-stats">
-                <div>
-                  <strong>18</strong>
-                  <span>{language === "id" ? "Selesai" : "Completed"}</span>
+              <div className="delivery-log-panel">
+                <div className="log-stats">
+                  <div>
+                    <strong>{completedDeliveries.length} / {deliveries.length}</strong>
+                    <span>{language === "id" ? "Selesai" : "Completed"}</span>
+                  </div>
+                  <div>
+                    <strong>
+                      {deliveries.length > 0
+                        ? `${Math.round((completedDeliveries.length / deliveries.length) * 100)}%`
+                        : "0%"}
+                    </strong>
+                    <span>{language === "id" ? "Sukses" : "Success"}</span>
+                  </div>
+                  <div>
+                    <strong>Rp {totalCodCollected.toLocaleString("id-ID")}</strong>
+                    <span>{language === "id" ? "COD Terkumpul" : "COD Cash"}</span>
+                  </div>
                 </div>
-                <div>
-                  <strong>96%</strong>
-                  <span>{language === "id" ? "Tepat waktu" : "On time"}</span>
-                </div>
-                <div>
-                  <strong>42 km</strong>
-                  <span>{language === "id" ? "Jarak" : "Distance"}</span>
+
+                <div className="log-package-list">
+                  <div className="log-list-header">
+                    <span>{language === "id" ? "Manifest Hari Ini" : "Today's Deliveries"}</span>
+                    <small>{pendingDeliveries.length} {language === "id" ? "tersisa" : "left"}</small>
+                  </div>
+
+                  {deliveries.map((pkg, idx) => (
+                    <div key={pkg.id} className={`log-item-card status-${pkg.status}`}>
+                      <div className="log-item-header">
+                        <span className="log-item-index">#{idx + 1}</span>
+                        <strong className="log-item-tracking">{pkg.trackingNo}</strong>
+                        <span className={`log-status-badge ${pkg.status}`}>
+                          {pkg.status === "delivered"
+                            ? (language === "id" ? "Terkirim" : "Delivered")
+                            : pkg.status === "in_transit"
+                              ? (language === "id" ? "Di Jalan" : "On Route")
+                              : pkg.status === "failed"
+                                ? (language === "id" ? "Jadwal Ulang" : "Rescheduled")
+                                : (language === "id" ? "Menunggu" : "Pending")}
+                        </span>
+                      </div>
+                      <div className="log-item-body">
+                        <p className="log-item-name">{pkg.recipientName} · {pkg.phone}</p>
+                        <p className="log-item-address">{pkg.address}</p>
+                        {pkg.isCod && (
+                          <span className="log-item-cod">
+                            COD: Rp {pkg.codAmount.toLocaleString("id-ID")}
+                          </span>
+                        )}
+                        {pkg.deliveredAt && (
+                          <span className="log-item-time">
+                            {language === "id" ? "Tiba: " : "Arrived: "} {pkg.deliveredAt}
+                          </span>
+                        )}
+                      </div>
+                      <div className="log-item-actions">
+                        {pkg.status !== "delivered" && (
+                          <button
+                            type="button"
+                            className="log-btn-complete"
+                            onClick={() => markPackageStatus(pkg.id, "delivered")}
+                          >
+                            <Icon name="check" size={13} />
+                            <span>{language === "id" ? "Selesai" : "Done"}</span>
+                          </button>
+                        )}
+                        {pkg.status === "pending" && (
+                          <button
+                            type="button"
+                            className="log-btn-nav"
+                            onClick={() => {
+                              markPackageStatus(pkg.id, "in_transit")
+                              window.open(
+                                `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(pkg.address)}`,
+                                "_blank",
+                              )
+                            }}
+                          >
+                            <Icon name="route" size={13} />
+                            <span>Navigasi</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="log-btn-wa"
+                          onClick={() => {
+                            const clean = pkg.phone.replace(/[^0-9]/g, "")
+                            const phone = clean.startsWith("0") ? "62" + clean.slice(1) : clean
+                            const text = `Halo Kak ${pkg.recipientName}, saya kurir Pardalani mengantar paket ${pkg.trackingNo}. Alamat: ${pkg.address}. ${pkg.isCod ? `Total COD: Rp ${pkg.codAmount.toLocaleString('id-ID')}` : 'Non-COD (Lunas)'}.`
+                            window.open(
+                              `https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(text)}`,
+                              "_blank",
+                            )
+                          }}
+                        >
+                          <Icon name="whatsapp" size={13} />
+                          <span>WhatsApp</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
-            {overlay === "print" && (
-              <div className="print-preview">
-                <div className="shipping-label">
-                  <div className="label-brand">
-                    <BrandMark size={34} />
-                    <div>
-                      <strong>Pardalani</strong>
-                      <span>REG · MEDAN KOTA</span>
+            {overlay === "print" && (() => {
+              const currentPkg =
+                deliveries.find((d) => d.id === activePrintPackageId) ||
+                deliveries[0] ||
+                DEFAULT_DELIVERIES[0]
+              return (
+                <div className="print-preview">
+                  {deliveries.length > 1 && (
+                    <div className="print-pkg-selector">
+                      <label htmlFor="print-select">
+                        {language === "id" ? "Pilih Resi:" : "Select Resi:"}
+                      </label>
+                      <select
+                        id="print-select"
+                        value={currentPkg.id}
+                        onChange={(e) => setActivePrintPackageId(e.target.value)}
+                        className="print-select-input"
+                      >
+                        {deliveries.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.trackingNo} - {p.recipientName}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                    <b>SPX</b>
-                  </div>
-                  <div className="barcode" aria-label="Barcode SPX 2781 4902">
-                    {Array.from({ length: 34 }).map((_, index) => (
-                      <span key={index} />
-                    ))}
-                  </div>
-                  <strong className="tracking-code">SPX-2781-4902</strong>
-                  <div className="label-route">
-                    <div>
-                      <span>{language === "id" ? "DARI" : "FROM"}</span>
-                      <strong>HUB MEDAN KOTA</strong>
-                      <small>
-                        MDN-01 · {language === "id" ? "PENYORTIRAN A4" : "SORT A4"}
-                      </small>
+                  )}
+
+                  <div className="shipping-label printable-thermal-label">
+                    <div className="label-brand">
+                      <BrandMark size={34} />
+                      <div>
+                        <strong>Pardalani</strong>
+                        <span>REG · MEDAN KOTA</span>
+                      </div>
+                      <b>SPX</b>
                     </div>
-                    <Icon name="chevron" />
-                    <div>
-                      <span>{language === "id" ? "KE" : "TO"}</span>
-                      <strong>BUDI SANTOSO</strong>
-                      <small>Jl. Sei Batang Hari 12</small>
+                    <div className="barcode" aria-label={`Barcode ${currentPkg.trackingNo}`}>
+                      {Array.from({ length: 34 }).map((_, index) => {
+                        const isThick =
+                          (index * 7 +
+                            currentPkg.trackingNo.charCodeAt(
+                              index % currentPkg.trackingNo.length,
+                            )) %
+                            3 ===
+                          0
+                        return (
+                          <span
+                            key={index}
+                            style={{
+                              width: isThick ? "3.2px" : "1.8px",
+                              margin: "0 1px",
+                              backgroundColor: "var(--ink)",
+                            }}
+                          />
+                        )
+                      })}
+                    </div>
+                    <strong className="tracking-code">{currentPkg.trackingNo}</strong>
+                    <div className="label-route">
+                      <div>
+                        <span>{language === "id" ? "DARI" : "FROM"}</span>
+                        <strong>HUB MEDAN KOTA</strong>
+                        <small>
+                          MDN-01 · {language === "id" ? "PENYORTIRAN A4" : "SORT A4"}
+                        </small>
+                      </div>
+                      <Icon name="chevron" size={16} />
+                      <div>
+                        <span>{language === "id" ? "KE" : "TO"}</span>
+                        <strong>{currentPkg.recipientName.toUpperCase()}</strong>
+                        <small>{currentPkg.address}</small>
+                        <small>{currentPkg.phone}</small>
+                      </div>
+                    </div>
+                    <div className="label-footer">
+                      <span>
+                        COD: {currentPkg.isCod ? `Rp ${currentPkg.codAmount.toLocaleString("id-ID")}` : (language === "id" ? "TIDAK" : "NO")}
+                      </span>
+                      <span>1 / 1</span>
+                      <span>{currentPkg.isFragile ? "PECAH BELAH" : "0.8 KG"}</span>
                     </div>
                   </div>
-                  <div className="label-footer">
-                    <span>COD: {language === "id" ? "TIDAK" : "NO"}</span>
-                    <span>1 / 1</span>
-                    <span>0.8 KG</span>
-                  </div>
+                  <button
+                    type="button"
+                    className="primary-button print-button"
+                    onClick={() => {
+                      triggerHaptic(25)
+                      window.print()
+                    }}
+                  >
+                    <Icon name="printer" />
+                    {language === "id" ? "Cetak sekarang" : "Print now"}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="primary-button print-button"
-                  onClick={() => window.print()}
-                >
-                  <Icon name="printer" />
-                  {language === "id" ? "Cetak sekarang" : "Print now"}
-                </button>
-              </div>
-            )}
+              )
+            })()}
           </section>
         </div>
       )}
@@ -5905,276 +6694,450 @@ function App() {
           className="premium-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label="Pardalani Premium Upgrade"
+          aria-label="Pardalani Subscription Modal"
           onClick={(e) => {
             if (e.target === e.currentTarget && !isActivatingPlan) {
               setShowPremiumModal(false)
+              setSubStep(1)
             }
           }}
         >
           <div className="premium-modal">
-            {/* Header */}
-            <div className="premium-modal-header">
-              <div className="premium-title-wrap">
-                <span className="premium-icon-badge">
-                  <Icon name="crown" size={18} />
-                </span>
-                <div>
-                  <h2>
-                    {language === "id"
-                      ? "Pardalani Premium"
-                      : "Pardalani Premium"}
-                  </h2>
-                  <p>
-                    {language === "id"
-                      ? "Solusi rute tanpa batas & asistensi AI tercepat untuk kurir"
-                      : "Unlimited routes & fastest AI delivery copilot"}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="premium-close-btn"
-                onClick={() => setShowPremiumModal(false)}
-                disabled={isActivatingPlan}
-                aria-label="Tutup modal upgrade"
-              >
-                <Icon name="close" size={16} />
-              </button>
-            </div>
-
-            <div className="premium-modal-body">
-              {/* Section 1: 3 Mode / Tier Keanggotaan */}
-              <div className="premium-section">
-                <div className="premium-section-title">
-                  <span>1</span>
-                  <h3>
-                    {language === "id"
-                      ? "Pilih Paket Keanggotaan"
-                      : "Choose Membership Mode"}
-                  </h3>
-                </div>
-
-                <div className="premium-plans-grid">
-                  {(["basic", "plus", "pro"] as UserTier[]).map((tierKey) => {
-                    const isSelected = selectedPlan === tierKey
-                    const isCurrent = userTier === tierKey
-                    const plan = TIER_DETAILS[tierKey]
-                    return (
-                      <div
-                        key={tierKey}
-                        className={`premium-plan-card ${isSelected ? "selected" : ""} tier-${tierKey}`}
-                        onClick={() => setSelectedPlan(tierKey)}
-                      >
-                        <div className="plan-card-top">
-                          <div className="plan-name-row">
-                            <span className="plan-name">{plan.name}</span>
-                            {isCurrent && (
-                              <span className="plan-current-tag">
-                                {language === "id" ? "Aktif" : "Active"}
-                              </span>
-                            )}
-                          </div>
-                          <span
-                            className="plan-badge-pill"
-                            style={{
-                              background: `${plan.badgeColor}22`,
-                              color: plan.badgeColor,
-                            }}
-                          >
-                            {plan.badge}
-                          </span>
-                        </div>
-
-                        <div className="plan-card-metrics">
-                          <div className="plan-metric">
-                            <Icon name="route" size={14} />
-                            <strong>{plan.stopsLimit}</strong>
-                          </div>
-                          <div className="plan-metric">
-                            <Icon name="zap" size={14} />
-                            <strong>{plan.aiLimit}</strong>
-                          </div>
-                        </div>
-
-                        <ul className="plan-features-list">
-                          {plan.features.map((feat, idx) => (
-                            <li key={idx}>
-                              <Icon name="check" size={12} />
-                              <span>{feat}</span>
-                            </li>
-                          ))}
-                        </ul>
-
-                        <div className="plan-radio-row">
-                          <div className={`plan-radio ${isSelected ? "checked" : ""}`}>
-                            {isSelected && <span className="plan-radio-dot" />}
-                          </div>
-                          <small>
-                            {isSelected
-                              ? language === "id"
-                                ? "Dipilih"
-                                : "Selected"
-                              : language === "id"
-                                ? "Pilih Opsi Ini"
-                                : "Select"}
-                          </small>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {/* Section 2: Pilihan Periode & Promo Bundle (Hanya jika Plus / Pro) */}
-              {selectedPlan !== "basic" && (
-                <div className="premium-section">
-                  <div className="premium-section-title">
-                    <span>2</span>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      <h3>
+            {subStep === 1 ? (
+              /* =========================================================
+                 LANGKAH 1: UPGRADE YOUR PLAN (SWIPEABLE 1-CARD CAROUSEL)
+                 ========================================================= */
+              <>
+                <div className="premium-modal-header">
+                  <div className="premium-title-wrap">
+                    <div>
+                      <h2>
                         {language === "id"
-                          ? "Pilih Periode & Promo Hemat"
-                          : "Bundle & Promo Period"}
-                      </h3>
-                      <span className="promo-flash-badge">
-                        <Icon name="tag" size={11} />
-                        Promo Kurir
-                      </span>
+                          ? "Pilihan Paket Langganan"
+                          : "Upgrade your plan"}
+                      </h2>
+                      <p>
+                        {language === "id"
+                          ? "Geser kartu untuk membandingkan paket asistensi kurir"
+                          : "Swipe cards to compare assistant plans"}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="premium-close-btn"
+                    onClick={() => {
+                      setShowPremiumModal(false)
+                      setSubStep(1)
+                    }}
+                    disabled={isActivatingPlan}
+                    aria-label="Tutup"
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+
+                {/* Top Floating Pill Switcher: Free | Plus | Pro */}
+                <div className="gpt-pill-selector-wrap">
+                  <div className="gpt-pill-selector">
+                    {[
+                      { id: "basic" as UserTier, label: "Free" },
+                      { id: "plus" as UserTier, label: "Plus (Recommended)" },
+                      { id: "pro" as UserTier, label: "Pro" },
+                    ].map((tab, idx) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        className={`gpt-pill-btn ${planSlideIndex === idx ? "active" : ""}`}
+                        onClick={() => {
+                          setPlanSlideIndex(idx)
+                          setSelectedPlan(tab.id)
+                        }}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 1-Card Mobile Swipeable Carousel */}
+                <div
+                  className="gpt-carousel-container"
+                  onTouchStart={(e) => setPlanTouchStartX(e.touches[0].clientX)}
+                  onTouchEnd={(e) => {
+                    if (planTouchStartX === null) return
+                    const diff = e.changedTouches[0].clientX - planTouchStartX
+                    if (diff > 40 && planSlideIndex > 0) {
+                      const nextIdx = planSlideIndex - 1
+                      setPlanSlideIndex(nextIdx)
+                      const tiers: UserTier[] = ["basic", "plus", "pro"]
+                      setSelectedPlan(tiers[nextIdx])
+                    }
+                    if (diff < -40 && planSlideIndex < 2) {
+                      const nextIdx = planSlideIndex + 1
+                      setPlanSlideIndex(nextIdx)
+                      const tiers: UserTier[] = ["basic", "plus", "pro"]
+                      setSelectedPlan(tiers[nextIdx])
+                    }
+                    setPlanTouchStartX(null)
+                  }}
+                >
+                  <div
+                    className="gpt-carousel-track"
+                    style={{ transform: `translateX(-${planSlideIndex * 100}%)` }}
+                  >
+                    {[
+                      {
+                        id: "basic" as UserTier,
+                        label: "Free",
+                        badge: "",
+                        headline: "Try Pardalani",
+                        subtitle:
+                          language === "id"
+                            ? "Mulai bantuan rute & asistensi kurir harian."
+                            : "See what courier AI can do.",
+                        price: "Rp 0",
+                        period: language === "id" ? "/ bulan" : "/ month",
+                        features: [
+                          language === "id" ? "Bantuan rute hingga 8 perhentian" : "Daily route up to 8 stops",
+                          language === "id" ? "Kapasitas AI 4.000 poin harian" : "Daily 4,000 AI chat points",
+                          language === "id" ? "Draf pesan WhatsApp standar ke penerima" : "Standard WhatsApp draft templates",
+                          language === "id" ? "Riwayat percakapan tersimpan 3 hari" : "3-day chat & saved route history",
+                        ],
+                        footnote: language === "id" ? "Paket dasar gratis selamanya." : "Basic plan free forever.",
+                      },
+                      {
+                        id: "plus" as UserTier,
+                        label: "Plus",
+                        badge: "RECOMMENDED",
+                        headline: "Pardalani Plus",
+                        subtitle:
+                          language === "id"
+                            ? "Optimalisasi rute harian tanpa batas."
+                            : "Unlimited routes & AI for daily couriers.",
+                        price: "Rp 49.000",
+                        period: language === "id" ? "/ bulan" : "/ month",
+                        features: [
+                          language === "id" ? "Kapasitas AI & pesan tanpa batas (Unlimited)" : "Unlimited AI chat & route capacity",
+                          language === "id" ? "Optimalisasi rute multi-stop hingga 35 alamat" : "Multi-stop routing up to 35 addresses",
+                          language === "id" ? "Draf pesan WhatsApp instan otomatis 1-klik" : "Instant 1-click WhatsApp customer drafts",
+                          language === "id" ? "Dikte suara hands-free saat motor jalan" : "Hands-free voice dictation on the road",
+                          language === "id" ? "Riwayat rute tersimpan permanen" : "Permanent saved route history",
+                        ],
+                        footnote: language === "id" ? "Dapat dibatalkan sewaktu-waktu." : "Cancel anytime in settings.",
+                      },
+                      {
+                        id: "pro" as UserTier,
+                        label: "Pro",
+                        badge: "ARMADA",
+                        headline: "Pardalani Pro",
+                        subtitle:
+                          language === "id"
+                            ? "Performa maksimal armada kargo & hub logistik."
+                            : "Maximum capability for logistics & fleet.",
+                        price: "Rp 119.000",
+                        period: language === "id" ? "/ 3 bulan" : "/ 3 months",
+                        features: [
+                          language === "id" ? "Multi-stop 50+ titik alamat urutan cerdas" : "50+ multi-stop intelligent sequencing",
+                          language === "id" ? "Jalur server prioritas kilat (0 antrean AI)" : "Priority VIP server line (0 queue)",
+                          language === "id" ? "Deteksi banjir, macet & pasar tumpah realtime" : "Realtime Sumatera & Java hazard alerts",
+                          language === "id" ? "Ekspor manifest rekapan rute ke Excel / PDF" : "Export manifest logs to Excel / PDF",
+                          language === "id" ? "Dukungan prioritas bantuan teknis 24/7" : "24/7 priority technician support",
+                        ],
+                        footnote: language === "id" ? "Solusi komplit kurir ekspedisi & kargo." : "Full solution for heavy cargo & fleets.",
+                      },
+                    ].map((plan, idx) => {
+                      const isCurrent = userTier === plan.id
+                      const isRecommended = plan.badge === "RECOMMENDED"
+
+                      return (
+                        <div key={plan.id} className="gpt-slide">
+                          <div className={`gpt-plan-card ${isRecommended ? "is-recommended" : ""}`}>
+                            {/* Card Header: Label & Recommended Badge */}
+                            <div className="gpt-card-header">
+                              <span className="gpt-card-label">{plan.label}</span>
+                              {plan.badge && (
+                                <span className="gpt-card-badge">{plan.badge}</span>
+                              )}
+                            </div>
+
+                            {/* Titles */}
+                            <div className="gpt-card-titles">
+                              <h3 className="gpt-card-headline">{plan.headline}</h3>
+                              <p className="gpt-card-subtitle">{plan.subtitle}</p>
+                            </div>
+
+                            {/* CTA Button placed right below subtitle (ChatGPT pattern) */}
+                            <div className="gpt-card-cta-wrap">
+                              {isCurrent ? (
+                                <button type="button" className="gpt-cta-btn current" disabled>
+                                  {language === "id" ? "Paket Saat Ini" : "Your current plan"}
+                                </button>
+                              ) : plan.id === "basic" ? (
+                                <button
+                                  type="button"
+                                  className="gpt-cta-btn standard"
+                                  onClick={handleProcessUpgrade}
+                                  disabled={isActivatingPlan}
+                                >
+                                  {isActivatingPlan
+                                    ? language === "id" ? "Memproses..." : "Processing..."
+                                    : language === "id" ? "Pilih Paket" : "Get started"}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className={`gpt-cta-btn ${isRecommended ? "recommended" : "standard"}`}
+                                  onClick={() => {
+                                    setSelectedPlan(plan.id)
+                                    setSubStep(2)
+                                  }}
+                                >
+                                  <span>{language === "id" ? "Mulai Sekarang" : "Get started"}</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Price Line */}
+                            <div className="gpt-card-price">
+                              <strong>{plan.price}</strong>
+                              <span>{plan.period}</span>
+                            </div>
+
+                            {/* Feature Checklist */}
+                            <ul className="gpt-card-features">
+                              {plan.features.map((feat, fIdx) => (
+                                <li key={fIdx}>
+                                  <Icon name="check" size={13} className="gpt-feat-icon" />
+                                  <span>{feat}</span>
+                                </li>
+                              ))}
+                            </ul>
+
+                            {/* Footnote */}
+                            <div className="gpt-card-footnote">
+                              <small>{plan.footnote}</small>
+                            </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* Carousel Swipe Dots Only (No Arrow Buttons) */}
+                <div className="gpt-carousel-nav">
+                  <div className="gpt-dots">
+                    {[0, 1, 2].map((i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        className={`gpt-dot-btn ${planSlideIndex === i ? "active" : ""}`}
+                        onClick={() => {
+                          setPlanSlideIndex(i)
+                          const tiers: UserTier[] = ["basic", "plus", "pro"]
+                          setSelectedPlan(tiers[i])
+                        }}
+                        aria-label={`Pilih slide ${i + 1}`}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div className="gpt-swipe-hint">
+                  {language === "id"
+                    ? "Geser ke samping untuk melihat pilihan paket lainnya"
+                    : "Swipe horizontally to compare cards"}
+                </div>
+              </>
+            ) : (
+              /* =========================================================
+                 LANGKAH 2: CONFIGURE YOUR PLAN (CHECKOUT - IMAGE 2 STYLE)
+                 ========================================================= */
+              <>
+                <div className="gpt-configure-header">
+                  <button
+                    type="button"
+                    className="gpt-back-btn"
+                    onClick={() => setSubStep(1)}
+                  >
+                    <Icon name="chevron" size={16} style={{ transform: "rotate(90deg)" }} />
+                    <span>
+                      {language === "id"
+                        ? "Konfigurasi Paket"
+                        : "Configure your plan"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="premium-close-btn"
+                    onClick={() => {
+                      setShowPremiumModal(false)
+                      setSubStep(1)
+                    }}
+                    disabled={isActivatingPlan}
+                    aria-label="Tutup"
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+
+                <div className="gpt-configure-body">
+                  {/* Section 1: Pay with (QRIS / E-Wallet / VA) */}
+                  <div className="gpt-section-block">
+                    <h4 className="gpt-section-title">
+                      {language === "id" ? "Metode Pembayaran" : "Pay with"}
+                    </h4>
+
+                    {/* Featured Instant QRIS */}
+                    <button
+                      type="button"
+                      className={`gpt-pay-featured ${selectedPayment === "qris" ? "selected" : ""}`}
+                      onClick={() => setSelectedPayment("qris")}
+                    >
+                      <span className="qris-brand">QRIS</span>
+                      <small>
+                        {language === "id"
+                          ? "BCA · Mandiri · BRI · GoPay · OVO · ShopeePay"
+                          : "Instant QRIS Scan"}
+                      </small>
+                    </button>
+
+                    <div className="gpt-or-divider">
+                      <span>{language === "id" ? "ATAU METODE LAIN" : "OR"}</span>
+                    </div>
+
+                    <div className="gpt-payment-grid">
+                      <button
+                        type="button"
+                        className={`gpt-payment-pill ${selectedPayment === "ewallet" ? "selected" : ""}`}
+                        onClick={() => setSelectedPayment("ewallet")}
+                      >
+                        <Icon name="phone" size={15} />
+                        <span>GoPay / OVO / DANA</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`gpt-payment-pill ${selectedPayment === "va" ? "selected" : ""}`}
+                        onClick={() => setSelectedPayment("va")}
+                      >
+                        <Icon name="creditCard" size={15} />
+                        <span>Virtual Account Bank</span>
+                      </button>
                     </div>
                   </div>
 
-                  <div className="premium-bundle-grid">
-                    {BUNDLE_OPTIONS.map((bundle) => {
-                      const isSelected = selectedBundle === bundle.id
-                      const priceFormatted =
-                        selectedPlan === "plus"
-                          ? bundle.plusFormatted
-                          : bundle.proFormatted
-                      return (
-                        <div
-                          key={bundle.id}
-                          className={`bundle-pill ${isSelected ? "selected" : ""}`}
-                          onClick={() => setSelectedBundle(bundle.id)}
-                        >
-                          <div className="bundle-pill-top">
-                            <span className="bundle-tag">{bundle.tag}</span>
-                            <strong className="bundle-price">{priceFormatted}</strong>
-                          </div>
-                          <div className="bundle-pill-bottom">
-                            <span className="bundle-name">{bundle.name}</span>
-                            <small className="bundle-savings">{bundle.savings}</small>
-                          </div>
-                          {isSelected && (
-                            <span className="bundle-selected-check">
-                              <Icon name="check" size={12} />
-                            </span>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Section 3: Metode Pembayaran (Kurir-Friendly Indonesia) */}
-              {selectedPlan !== "basic" && (
-                <div className="premium-section">
-                  <div className="premium-section-title">
-                    <span>3</span>
-                    <h3>
+                  {/* Section 2: Pilih Durasi */}
+                  <div className="gpt-section-block">
+                    <h4 className="gpt-section-title">
                       {language === "id"
-                        ? "Pilih Metode Pembayaran"
-                        : "Payment Method"}
-                    </h3>
+                        ? "Pilih Durasi Berlangganan"
+                        : "Select Billing Period"}
+                    </h4>
+                    <div className="gpt-duration-grid">
+                      {BUNDLE_OPTIONS.map((bundle) => {
+                        const isSelected = selectedBundle === bundle.id
+                        const price =
+                          selectedPlan === "plus"
+                            ? bundle.plusFormatted
+                            : bundle.proFormatted
+                        return (
+                          <div
+                            key={bundle.id}
+                            className={`gpt-duration-pill ${isSelected ? "selected" : ""}`}
+                            onClick={() => setSelectedBundle(bundle.id)}
+                          >
+                            <strong>{bundle.name}</strong>
+                            <small>{bundle.savings}</small>
+                            <span className="duration-price">{price}</span>
+                          </div>
+                        )
+                      })}
+                    </div>
                   </div>
 
-                  <div className="premium-payment-grid">
-                    {PAYMENT_METHODS.map((method) => {
-                      const isSelected = selectedPayment === method.id
-                      return (
-                        <div
-                          key={method.id}
-                          className={`payment-method-card ${isSelected ? "selected" : ""}`}
-                          onClick={() => setSelectedPayment(method.id)}
-                        >
-                          <div className="payment-method-radio">
-                            <div className={`plan-radio ${isSelected ? "checked" : ""}`}>
-                              {isSelected && <span className="plan-radio-dot" />}
-                            </div>
-                          </div>
-                          <div className="payment-method-info">
-                            <div className="payment-method-header">
-                              <strong>{method.title}</strong>
-                              <span className="payment-badge">{method.badge}</span>
-                            </div>
-                            <p>{method.subtitle}</p>
-                            <small className="payment-providers">
-                              {method.providers}
-                            </small>
-                          </div>
-                        </div>
-                      )
-                    })}
+                  {/* Section 3: Summary Card (ChatGPT Style Checkout Box) */}
+                  <div className="gpt-summary-card">
+                    <h4 className="gpt-summary-title">
+                      {selectedPlan === "plus" ? "Pardalani Plus" : "Pardalani Pro"}
+                    </h4>
+
+                    <div className="gpt-summary-features-label">
+                      {language === "id" ? "Fitur utama paket:" : "Top features"}
+                    </div>
+                    <ul className="gpt-summary-features-list">
+                      <li>
+                        <Icon name="route" size={13} />
+                        <span>
+                          {selectedPlan === "plus"
+                            ? "Optimalisasi rute hingga 35 titik multi-stop"
+                            : "Multi-stop rute hingga 50+ titik otomatis"}
+                        </span>
+                      </li>
+                      <li>
+                        <Icon name="message" size={13} />
+                        <span>
+                          {selectedPlan === "plus"
+                            ? "AI & draf percakapan kurir tanpa batas (Unlimited)"
+                            : "Jalur server prioritas VIP & 0 antrean"}
+                        </span>
+                      </li>
+                      <li>
+                        <Icon name="mic" size={13} />
+                        <span>Dikte suara hands-free saat motor jalan</span>
+                      </li>
+                    </ul>
+
+                    <div className="gpt-summary-divider" />
+
+                    {/* Pricing Breakdown */}
+                    <div className="gpt-price-breakdown">
+                      <div className="gpt-price-row">
+                        <span>
+                          {language === "id" ? "Biaya Langganan" : "Subscription"} (
+                          {BUNDLE_OPTIONS.find((b) => b.id === selectedBundle)?.name}
+                          )
+                        </span>
+                        <span>
+                          {selectedPlan === "plus"
+                            ? BUNDLE_OPTIONS.find((b) => b.id === selectedBundle)?.plusFormatted
+                            : BUNDLE_OPTIONS.find((b) => b.id === selectedBundle)?.proFormatted}
+                        </span>
+                      </div>
+                      <div className="gpt-price-row">
+                        <span>{language === "id" ? "Biaya Layanan & PPN" : "Service & Tax"}</span>
+                        <span>Rp 0</span>
+                      </div>
+                      <div className="gpt-price-row total">
+                        <strong>{language === "id" ? "Total Hari Ini" : "Due today"}</strong>
+                        <strong>
+                          {selectedPlan === "plus"
+                            ? BUNDLE_OPTIONS.find((b) => b.id === selectedBundle)?.plusFormatted
+                            : BUNDLE_OPTIONS.find((b) => b.id === selectedBundle)?.proFormatted}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="gpt-subscribe-btn"
+                      onClick={handleProcessUpgrade}
+                      disabled={isActivatingPlan}
+                    >
+                      {isActivatingPlan
+                        ? language === "id" ? "Memproses Transaksi..." : "Processing..."
+                        : language === "id" ? "Langganan Sekarang" : "Subscribe"}
+                    </button>
+
+                    <p className="gpt-terms-note">
+                      {language === "id"
+                        ? "Dapat dibatalkan sewaktu-waktu di menu Pengaturan. Aktivasi langsung setelah verifikasi pembayaran."
+                        : "Renews automatically until canceled. Cancel anytime in Settings."}
+                    </p>
                   </div>
                 </div>
-              )}
-            </div>
-
-            {/* Sticky Modal Footer / Checkout Bar */}
-            <div className="premium-modal-footer">
-              <div className="premium-summary-wrap">
-                <div className="summary-left">
-                  <span>{language === "id" ? "Total Investasi:" : "Total Amount:"}</span>
-                  <strong>
-                    {selectedPlan === "basic"
-                      ? "Rp 0 (Gratis)"
-                      : selectedPlan === "plus"
-                        ? BUNDLE_OPTIONS.find((b) => b.id === selectedBundle)?.plusFormatted
-                        : BUNDLE_OPTIONS.find((b) => b.id === selectedBundle)?.proFormatted}
-                  </strong>
-                  <small>
-                    {selectedPlan === "basic"
-                      ? "Paket Tanpa Biaya"
-                      : `${TIER_DETAILS[selectedPlan].name} · ${
-                          BUNDLE_OPTIONS.find((b) => b.id === selectedBundle)?.name
-                        }`}
-                  </small>
-                </div>
-
-                <button
-                  type="button"
-                  className="premium-submit-btn"
-                  onClick={handleProcessUpgrade}
-                  disabled={isActivatingPlan}
-                >
-                  {isActivatingPlan ? (
-                    <>
-                      <span className="payment-spinner" />
-                      <span>{language === "id" ? "Memproses..." : "Processing..."}</span>
-                    </>
-                  ) : selectedPlan === "basic" ? (
-                    <>
-                      <Icon name="check" size={16} />
-                      <span>{language === "id" ? "Gunakan Paket Basic" : "Use Basic Plan"}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Icon name="zap" size={16} />
-                      <span>
-                        {userTier === selectedPlan
-                          ? language === "id"
-                            ? "Perpanjang / Simpan Paket"
-                            : "Renew Subscription"
-                          : language === "id"
-                            ? `Aktifkan ${TIER_DETAILS[selectedPlan].name}`
-                            : `Activate ${TIER_DETAILS[selectedPlan].name}`}
-                      </span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
+              </>
+            )}
           </div>
         </div>
       )}

@@ -3,6 +3,7 @@ import type {
   DocCategory,
   FleetAssignment,
   FleetUnit,
+  GeoCoord,
   ManifestPackage,
   SopDocument,
   SopSearchResult,
@@ -30,7 +31,7 @@ function orderRouteForFleet(
 
   const remaining = [...packages]
   const ordered: ManifestPackage[] = []
-  let current = HUB_ORIGIN.coord
+  let current: GeoCoord = HUB_ORIGIN.coord
   let pixelDist = 0
 
   while (remaining.length > 0) {

@@ -16,6 +16,7 @@ export interface AdminAccount {
   twoFactorEnabled: boolean
   notifyNewLogin: boolean
   lastLoginAt: string
+  avatarUrl?: string
 }
 
 export interface LoginActivity {

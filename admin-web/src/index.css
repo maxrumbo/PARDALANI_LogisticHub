@@ -1718,6 +1718,14 @@ textarea:focus-visible {
   display: grid;
   place-items: center;
   letter-spacing: 0.02em;
+  overflow: hidden;
+}
+
+.avatar-photo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .profile-avatar-circle.sm {
@@ -1828,22 +1836,107 @@ textarea:focus-visible {
 .account-profile-hero {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding-bottom: 14px;
+  gap: 16px;
+  padding-bottom: 16px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
 
+.account-avatar-upload-btn {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  flex: none;
+  border-radius: 18px;
+}
+
 .account-avatar-lg {
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
   background: var(--primary);
   color: var(--on-primary);
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 800;
   display: grid;
   place-items: center;
   flex: none;
+  overflow: hidden;
+  border: 1.5px solid var(--glass-edge);
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+.account-avatar-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  background: rgba(18, 22, 42, 0.52);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.account-avatar-upload-btn:hover .account-avatar-overlay,
+.account-avatar-upload-btn:focus-visible .account-avatar-overlay {
+  opacity: 1;
+}
+
+.account-avatar-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1.5px solid var(--glass-edge);
+  box-shadow: var(--shadow-sm);
+  display: grid;
+  place-items: center;
+}
+
+.account-hero-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.account-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.account-photo-hint {
+  font-size: 11px;
+  color: var(--subtle);
+}
+
+.account-row-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.account-avatar-xs {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 11px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
 }
 
 .pref-switch-list {

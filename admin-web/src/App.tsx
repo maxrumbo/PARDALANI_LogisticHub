@@ -259,7 +259,15 @@ export default function App() {
     setAccounts((prev) =>
       prev.map((a) => (a.id === currentUser.id ? { ...a, ...updated } : a)),
     )
-    showToast("Pengaturan akun berhasil disimpan")
+    if ("avatarUrl" in updated && Object.keys(updated).length === 1) {
+      showToast(
+        updated.avatarUrl
+          ? "Foto profil berhasil diperbarui"
+          : "Foto profil dihapus",
+      )
+    } else {
+      showToast("Pengaturan akun berhasil disimpan")
+    }
   }
 
   const handleChangePassword = (currentPwd: string, nextPwd: string) => {
@@ -535,14 +543,32 @@ export default function App() {
                 aria-expanded={profileMenuOpen}
                 onClick={() => setProfileMenuOpen((prev) => !prev)}
               >
-                <span className="profile-avatar-circle">{userInitials}</span>
+                <span className="profile-avatar-circle">
+                  {currentUser.avatarUrl ? (
+                    <img
+                      src={currentUser.avatarUrl}
+                      alt={currentUser.name}
+                      className="avatar-photo-img"
+                    />
+                  ) : (
+                    userInitials
+                  )}
+                </span>
               </button>
 
               {profileMenuOpen && (
                 <div className="profile-dropdown" role="menu">
                   <div className="profile-dropdown-head">
                     <span className="profile-avatar-circle sm">
-                      {userInitials}
+                      {currentUser.avatarUrl ? (
+                        <img
+                          src={currentUser.avatarUrl}
+                          alt={currentUser.name}
+                          className="avatar-photo-img"
+                        />
+                      ) : (
+                        userInitials
+                      )}
                     </span>
                     <div className="profile-dropdown-meta">
                       <strong>{currentUser.name}</strong>

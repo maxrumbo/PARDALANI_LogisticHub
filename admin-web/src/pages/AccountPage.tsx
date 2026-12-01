@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { AdminIcon } from "../components/Icons"
 import TablePagination from "../components/TablePagination"
 import type {
@@ -8,6 +8,43 @@ import type {
   LoginActivity,
   ThemeMode,
 } from "../types/logistics"
+
+function getInitials(fullName: string): string {
+  return fullName
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join("")
+}
+
+function cropImageToSquareDataUrl(file: File, size = 256): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error("Gagal membaca file gambar."))
+    reader.onload = () => {
+      const img = new Image()
+      img.onerror = () => reject(new Error("Format gambar tidak dapat dibaca."))
+      img.onload = () => {
+        const canvas = document.createElement("canvas")
+        canvas.width = size
+        canvas.height = size
+        const ctx = canvas.getContext("2d")
+        if (!ctx) {
+          resolve(String(reader.result || ""))
+          return
+        }
+        const side = Math.min(img.width, img.height)
+        const sx = (img.width - side) / 2
+        const sy = (img.height - side) / 2
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size)
+        resolve(canvas.toDataURL("image/jpeg", 0.88))
+      }
+      img.src = String(reader.result || "")
+    }
+    reader.readAsDataURL(file)
+  })
+}
 
 interface AccountPageProps {
   activeTab: AccountTab
@@ -43,6 +80,8 @@ export default function AccountPage({
   onLogout,
 }: AccountPageProps) {
   // Profile edit state
+  const photoInputRef = useRef<HTMLInputElement>(null)
+  const [photoError, setPhotoError] = useState("")
   const [name, setName] = useState(currentUser.name)
   const [email, setEmail] = useState(currentUser.email)
   const [phone, setPhone] = useState(currentUser.phone)
@@ -74,12 +113,36 @@ export default function AccountPage({
     setHubName(currentUser.hubName)
   }, [currentUser])
 
-  const initials = currentUser.name
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase())
-    .join("")
+  const initials = getInitials(currentUser.name)
+
+  const handlePhotoFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+    setPhotoError("")
+
+    if (!file.type.startsWith("image/")) {
+      setPhotoError("Pilih file gambar berformat JPG, PNG, atau WebP.")
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setPhotoError("Ukuran foto maksimal 5 MB.")
+      return
+    }
+    try {
+      const dataUrl = await cropImageToSquareDataUrl(file, 256)
+      onUpdateProfile({ avatarUrl: dataUrl })
+    } catch {
+      setPhotoError("Foto tidak dapat diproses. Coba file gambar lainnya.")
+    }
+  }
+
+  const handleRemovePhoto = () => {
+    setPhotoError("")
+    onUpdateProfile({ avatarUrl: undefined })
+  }
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault()
@@ -204,15 +267,80 @@ export default function AccountPage({
         <section className="account-grid">
           {/* Left: Profile Information */}
           <form className="card" onSubmit={handleSaveProfile}>
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              onChange={handlePhotoFileChange}
+            />
+
             <div className="account-profile-hero">
-              <span className="account-avatar-lg">{initials}</span>
-              <div>
+              <button
+                type="button"
+                className="account-avatar-upload-btn"
+                title="Klik untuk ganti foto profil"
+                aria-label="Ganti foto profil"
+                onClick={() => photoInputRef.current?.click()}
+              >
+                <span className="account-avatar-lg">
+                  {currentUser.avatarUrl ? (
+                    <img
+                      src={currentUser.avatarUrl}
+                      alt={currentUser.name}
+                      className="avatar-photo-img"
+                    />
+                  ) : (
+                    initials
+                  )}
+                </span>
+                <span className="account-avatar-overlay" aria-hidden="true">
+                  <AdminIcon name="camera" size={16} />
+                </span>
+                <span className="account-avatar-badge" aria-hidden="true">
+                  <AdminIcon name="camera" size={11} />
+                </span>
+              </button>
+
+              <div className="account-hero-info">
                 <h2 className="card-title">{currentUser.name}</h2>
                 <p className="card-subtitle">
                   {currentUser.role} · {currentUser.hubName}
                 </p>
+                <div className="account-photo-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => photoInputRef.current?.click()}
+                  >
+                    <AdminIcon name="camera" size={13} />
+                    <span>
+                      {currentUser.avatarUrl ? "Ganti Foto" : "Unggah Foto"}
+                    </span>
+                  </button>
+                  {currentUser.avatarUrl && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={handleRemovePhoto}
+                    >
+                      <AdminIcon name="trash" size={13} />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                  <span className="account-photo-hint">
+                    JPG, PNG, WebP · maks. 5 MB
+                  </span>
+                </div>
               </div>
             </div>
+
+            {photoError && (
+              <div className="login-error-box" style={{ marginTop: "12px" }}>
+                <AdminIcon name="warning" size={14} />
+                <span>{photoError}</span>
+              </div>
+            )}
 
             <div className="form-grid" style={{ marginTop: "16px" }}>
               <div className="form-field">
@@ -431,20 +559,43 @@ export default function AccountPage({
                     return (
                       <tr key={acc.id} style={{ opacity: acc.active ? 1 : 0.52 }}>
                         <td>
-                          <strong style={{ display: "block" }}>
-                            {acc.name}{" "}
-                            {isSelf && (
+                          <div className="account-row-user">
+                            <span className="account-avatar-xs">
+                              {acc.avatarUrl ? (
+                                <img
+                                  src={acc.avatarUrl}
+                                  alt={acc.name}
+                                  className="avatar-photo-img"
+                                />
+                              ) : (
+                                getInitials(acc.name)
+                              )}
+                            </span>
+                            <div>
+                              <strong style={{ display: "block" }}>
+                                {acc.name}{" "}
+                                {isSelf && (
+                                  <span
+                                    className="tag"
+                                    style={{
+                                      marginLeft: "6px",
+                                      fontSize: "10px",
+                                    }}
+                                  >
+                                    Anda
+                                  </span>
+                                )}
+                              </strong>
                               <span
-                                className="tag"
-                                style={{ marginLeft: "6px", fontSize: "10px" }}
+                                style={{
+                                  fontSize: "11.5px",
+                                  color: "var(--muted)",
+                                }}
                               >
-                                Anda
+                                {acc.email} · {acc.phone}
                               </span>
-                            )}
-                          </strong>
-                          <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>
-                            {acc.email} · {acc.phone}
-                          </span>
+                            </div>
+                          </div>
                         </td>
                         <td>
                           <span className="tag tag-ink">{acc.role}</span>

@@ -28,6 +28,8 @@ export type AdminIconName =
   | "eyeOff"
   | "logout"
   | "key"
+  | "camera"
+  | "trash"
 
 export function BrandMark({ size = 36 }: { size?: number }) {
   return (
@@ -274,6 +276,19 @@ export function AdminIcon({
       <>
         <circle cx="7.5" cy="15.5" r="4" />
         <path d="m21 2-9.6 9.6M15.5 7.5l3 3" />
+      </>
+    ),
+    camera: (
+      <>
+        <path d="M4 8a2 2 0 0 1 2-2h2.2l1.3-2h5l1.3 2H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" />
+        <circle cx="12" cy="13" r="3.4" />
+      </>
+    ),
+    trash: (
+      <>
+        <path d="M4 7h16" />
+        <path d="M9 7V4.8A1.8 1.8 0 0 1 10.8 3h2.4A1.8 1.8 0 0 1 15 4.8V7" />
+        <path d="M6.5 7 7.4 19a2 2 0 0 0 2 1.8h5.2a2 2 0 0 0 2-1.8L17.5 7" />
       </>
     ),
   }

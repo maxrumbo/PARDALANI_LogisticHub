@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AdminIcon } from "../components/Icons"
 import TablePagination from "../components/TablePagination"
-import TobaMap from "../components/TobaMap"
+import TobaMap, { getFleetRouteColor } from "../components/TobaMap"
 import { parseCsvManifest } from "../services/adminEngine"
 import { HUB_ORIGIN } from "../services/mockData"
 import type {
@@ -159,7 +159,7 @@ export default function DispatchPage({
     setManifestPage(1)
   }, [manifestTab, manifestSearch, scenario])
 
-  const PAGE_SIZE = 10
+  const PAGE_SIZE = 6
   const totalPages = Math.max(1, Math.ceil(filteredManifest.length / PAGE_SIZE))
   const safePage = Math.min(manifestPage, totalPages)
   const paginatedManifest = filteredManifest.slice(
@@ -595,11 +595,23 @@ export default function DispatchPage({
         </section>
       )}
 
-      {/* BOTTOM FULL-WIDTH MANIFEST TABLE (Reference 2 "History" style, max 10 rows) */}
-      <section className="card" style={{ padding: "16px 18px 10px" }}>
+      {/* BOTTOM FULL-WIDTH MANIFEST WAYBILL CARDS (Non-table Modular Bento Deck) */}
+      <section className="card" style={{ padding: "18px 20px 14px" }}>
         <div className="cmd-table-head-bar">
-          <div style={{ display: "flex", alignItems: "center", gap: "16px", flexWrap: "wrap" }}>
-            <h2 className="card-title">Manifest Paket</h2>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "16px",
+              flexWrap: "wrap",
+            }}
+          >
+            <div className="list-title-group">
+              <h2 className="card-title">Manifest Paket</h2>
+              <span className="list-count-subtle">
+                {filteredManifest.length} paket
+              </span>
+            </div>
             <div className="bento-inline-tabs" role="tablist">
               {(
                 [
@@ -623,7 +635,10 @@ export default function DispatchPage({
             </div>
           </div>
 
-          <div className="search-input-box" style={{ height: "35px", minWidth: "220px" }}>
+          <div
+            className="search-input-box"
+            style={{ height: "35px", minWidth: "230px" }}
+          >
             <AdminIcon name="search" size={14} />
             <input
               type="text"
@@ -634,48 +649,85 @@ export default function DispatchPage({
           </div>
         </div>
 
-        <div className="clean-table-wrap">
-          <table className="clean-table">
-            <thead>
-              <tr>
-                <th>No. Resi</th>
-                <th>Penerima & Alamat</th>
-                <th>Berat</th>
-                <th>Wilayah</th>
-                <th>Armada</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedManifest.map(({ pkg, fleetId, courierName }) => {
-                const assignedUnit = fleetId ? fleetMap.get(fleetId) : undefined
-                return (
-                  <tr key={pkg.id}>
-                    <td>
-                      <strong>{pkg.trackingNo}</strong>
-                    </td>
-                    <td>
-                      <strong style={{ display: "block" }}>
-                        {pkg.recipientName}
-                      </strong>
-                      <span style={{ fontSize: "11px", color: "var(--muted)" }}>
-                        {pkg.address}
+        {paginatedManifest.length === 0 ? (
+          <div className="cards-empty-state">
+            <AdminIcon name="search" size={18} />
+            <span>Tidak ada paket di manifest yang cocok dengan pencarian.</span>
+          </div>
+        ) : (
+          <div className="manifest-deck-grid">
+            {paginatedManifest.map(({ pkg, fleetId }) => {
+              const assignedUnit = fleetId ? fleetMap.get(fleetId) : undefined
+              const routeColor = assignedUnit
+                ? getFleetRouteColor(assignedUnit, theme)
+                : "var(--danger)"
+              const isFocused = Boolean(
+                assignedUnit && focusedFleetId === assignedUnit.id,
+              )
+              const statusLabel = !assignedUnit
+                ? "Tertunda"
+                : assignedUnit.status === "dispatched"
+                  ? "Di Jalan"
+                  : "Terjadwal"
+              const statusTone = !assignedUnit
+                ? "danger"
+                : assignedUnit.status === "dispatched"
+                  ? "ok"
+                  : "muted"
+
+              return (
+                <article
+                  key={pkg.id}
+                  className={`manifest-waybill-card ${isFocused ? "focused" : ""}`}
+                >
+                  <div
+                    className="manifest-card-accent"
+                    style={{ background: routeColor }}
+                    aria-hidden="true"
+                  />
+
+                  <div className="manifest-card-top">
+                    <div className="manifest-card-id">
+                      <span className="manifest-resi">{pkg.trackingNo}</span>
+                      <span className="shipment-dot-sep">·</span>
+                      <span className="manifest-zone">{pkg.zone}</span>
+                    </div>
+                    <span className="manifest-status-inline">
+                      <span className={`status-dot ${statusTone}`} />
+                      {statusLabel}
+                    </span>
+                  </div>
+
+                  <div className="manifest-card-body">
+                    <h3 className="manifest-recipient">{pkg.recipientName}</h3>
+                    <p className="manifest-address">
+                      <AdminIcon name="mapPin" size={12} />
+                      <span>{pkg.address}</span>
+                    </p>
+                  </div>
+
+                  <div className="manifest-card-specs">
+                    <span className="manifest-weight-pill">
+                      {pkg.weightKg} kg{pkg.isLarge ? " · Besar" : ""}
+                    </span>
+                    {pkg.isPriority && (
+                      <span className="ticket-flag priority">Prioritas</span>
+                    )}
+                    {pkg.isCod && (
+                      <span className="ticket-flag cod">
+                        COD Rp {pkg.codAmount.toLocaleString("id-ID")}
                       </span>
-                    </td>
-                    <td>
-                      <strong>{pkg.weightKg} kg</strong>
-                      {pkg.isLarge && (
-                        <div style={{ fontSize: "10.5px", color: "var(--muted)" }}>
-                          Barang besar
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      <span className="tag">{pkg.zone}</span>
-                    </td>
-                    <td>
+                    )}
+                  </div>
+
+                  <div className="manifest-card-dock">
+                    <div className="manifest-fleet-picker">
+                      <span
+                        className="map-color-dot"
+                        style={{ background: routeColor }}
+                      />
                       <select
-                        className="timeline-move-select"
+                        className="manifest-fleet-select"
                         aria-label={`Ubah armada paket ${pkg.trackingNo}`}
                         value={fleetId}
                         onChange={(e) =>
@@ -686,38 +738,27 @@ export default function DispatchPage({
                         {!fleetId && <option value="">Belum dibagi</option>}
                         {activeFleetUnits.map((u) => (
                           <option key={u.id} value={u.id}>
-                            {u.code} · {u.courierName.split(" ")[0]}
+                            {u.code} · {u.courierName}
                           </option>
                         ))}
                       </select>
-                      <div style={{ fontSize: "10.5px", color: "var(--muted)", marginTop: "2px" }}>
-                        {courierName}
-                      </div>
-                    </td>
-                    <td>
-                      <span className="tag">
-                        <span
-                          className={`status-dot ${
-                            !assignedUnit
-                              ? "danger"
-                              : assignedUnit.status === "dispatched"
-                                ? "ok"
-                                : "muted"
-                          }`}
-                        />
-                        {!assignedUnit
-                          ? "Tertunda"
-                          : assignedUnit.status === "dispatched"
-                            ? "Di Jalan"
-                            : "Terjadwal"}
-                      </span>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </div>
+
+                    {assignedUnit && (
+                      <button
+                        type="button"
+                        className={`manifest-focus-btn ${isFocused ? "active" : ""}`}
+                        onClick={() => onInspectFleet(assignedUnit.id)}
+                      >
+                        {isFocused ? "Aktif" : "Lihat"}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        )}
 
         <TablePagination
           currentPage={safePage}

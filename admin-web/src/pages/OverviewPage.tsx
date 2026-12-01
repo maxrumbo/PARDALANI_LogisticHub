@@ -142,7 +142,7 @@ export default function OverviewPage({
     setPage(1)
   }, [tableSearch, tableFilter, zoneFilter, selectedFleetId, scenario])
 
-  const PAGE_SIZE = 10
+  const PAGE_SIZE = 6
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
   const paginatedRows = filteredRows.slice(
@@ -443,13 +443,21 @@ export default function OverviewPage({
         </div>
       </section>
 
-      {/* Bottom Split Panel: Delivery Table (Left) + Fleet Compliance Stats (Right) */}
+      {/* Bottom Split Panel: Scannable Delivery Ticket Cards (Left) + Fleet Compliance Stats (Right) */}
       <section className="cmd-bottom-split">
-        <div className="card" style={{ padding: "16px 18px 10px" }}>
+        <div className="card" style={{ padding: "18px 18px 12px" }}>
           <div className="cmd-table-head-bar">
-            <h2 className="card-title">Daftar Pengiriman Hari Ini</h2>
+            <div className="list-title-group">
+              <h2 className="card-title">Daftar Pengiriman Hari Ini</h2>
+              <span className="list-count-subtle">
+                {filteredRows.length} paket
+              </span>
+            </div>
             <div className="cmd-table-tools">
-              <div className="search-input-box" style={{ height: "35px", minWidth: "210px" }}>
+              <div
+                className="search-input-box"
+                style={{ height: "35px", minWidth: "200px" }}
+              >
                 <AdminIcon name="search" size={14} />
                 <input
                   type="text"
@@ -480,86 +488,93 @@ export default function OverviewPage({
             </div>
           </div>
 
-          <div className="clean-table-wrap">
-            <table className="clean-table">
-              <thead>
-                <tr>
-                  <th>Penerima & Resi</th>
-                  <th>Wilayah</th>
-                  <th>Berat</th>
-                  <th>Armada</th>
-                  <th>Keterangan</th>
-                  <th style={{ textAlign: "right" }}>Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginatedRows.map(({ pkg, unit, stopOrder }) => (
-                  <tr
+          {paginatedRows.length === 0 ? (
+            <div className="cards-empty-state">
+              <AdminIcon name="search" size={18} />
+              <span>Tidak ada pengiriman yang cocok dengan filter ini.</span>
+            </div>
+          ) : (
+            <div className="shipment-card-grid">
+              {paginatedRows.map(({ pkg, unit, stopOrder }) => {
+                const routeColor = unit
+                  ? getFleetRouteColor(unit, theme)
+                  : "var(--border)"
+                const isSelected = Boolean(
+                  unit && selectedFleetId === unit.id,
+                )
+                return (
+                  <article
                     key={pkg.id}
-                    style={{ cursor: unit ? "pointer" : "default" }}
+                    className={`shipment-ticket ${isSelected ? "selected" : ""}`}
+                    style={{
+                      borderLeftColor: routeColor,
+                    }}
                     onClick={() => unit && onSelectFleet(unit.id)}
                   >
-                    <td>
-                      <strong style={{ display: "block" }}>
-                        {pkg.recipientName}
-                      </strong>
-                      <span style={{ fontSize: "11px", color: "var(--muted)" }}>
-                        {pkg.trackingNo} · {pkg.address}
+                    <div className="shipment-ticket-top">
+                      <span className="shipment-resi">
+                        {pkg.trackingNo} · {pkg.zone}
                       </span>
-                    </td>
-                    <td>
-                      <span className="tag">{pkg.zone}</span>
-                    </td>
-                    <td>
-                      <strong>{pkg.weightKg} kg</strong>
-                    </td>
-                    <td>
-                      {unit ? (
-                        <span className="tag tag-ink">
-                          <span
-                            className="map-color-dot"
-                            style={{
-                              background: getFleetRouteColor(unit, theme),
-                            }}
-                          />
-                          {unit.code} · #{stopOrder}
-                        </span>
-                      ) : (
-                        <span className="tag">Belum dibagi</span>
-                      )}
-                    </td>
-                    <td>
                       {pkg.isCod ? (
-                        <span className="tag">
-                          COD Rp {pkg.codAmount.toLocaleString("id-ID")}
+                        <span className="ticket-flag cod">
+                          COD Rp {(pkg.codAmount / 1000).toFixed(0)}rb
                         </span>
                       ) : pkg.isPriority ? (
-                        <span className="tag tag-ink">Prioritas</span>
-                      ) : (
-                        <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>
-                          Reguler
+                        <span className="ticket-flag priority">Prioritas</span>
+                      ) : pkg.isLarge ? (
+                        <span className="ticket-flag">Barang Besar</span>
+                      ) : null}
+                    </div>
+
+                    <div className="shipment-ticket-body">
+                      <h3 className="shipment-recipient">
+                        {pkg.recipientName}
+                      </h3>
+                      <p className="shipment-address">
+                        <AdminIcon name="mapPin" size={12} />
+                        <span>{pkg.address}</span>
+                      </p>
+                    </div>
+
+                    <div className="shipment-ticket-foot">
+                      <div className="shipment-meta-inline">
+                        {unit ? (
+                          <span className="shipment-courier-chip">
+                            <span
+                              className="map-color-dot"
+                              style={{ background: routeColor }}
+                            />
+                            <strong>{unit.code}</strong>
+                            <span>· #{stopOrder}</span>
+                          </span>
+                        ) : (
+                          <span className="shipment-muted">Belum dibagi</span>
+                        )}
+                        <span className="shipment-dot-sep">·</span>
+                        <span className="shipment-weight">
+                          {pkg.weightKg} kg
                         </span>
-                      )}
-                    </td>
-                    <td
-                      style={{ textAlign: "right" }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
+                      </div>
+
                       {unit && (
                         <button
                           type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => onOpenFleetDetail(unit.id)}
+                          className="shipment-route-link"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onOpenFleetDetail(unit.id)
+                          }}
                         >
-                          Rute
+                          <span>Rute</span>
+                          <AdminIcon name="chevron" size={13} />
                         </button>
                       )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          )}
 
           <TablePagination
             currentPage={safePage}

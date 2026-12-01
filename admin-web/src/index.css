@@ -2651,6 +2651,432 @@ textarea:focus-visible {
   border-bottom-color: var(--primary);
 }
 
+/* ============================================================================
+   Non-Table Scannable Cards: Overview Ticket Grid & Dispatch Waybill Deck
+   ============================================================================ */
+
+.list-title-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.list-count-subtle {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.cards-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 20px;
+  border-radius: 16px;
+  border: 1px dashed var(--border);
+  background: var(--glass);
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* Overview: 2-Column Glass Shipment Ticket Cards */
+.shipment-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+  margin-top: 4px;
+}
+
+.shipment-ticket {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 14px 11px;
+  border-radius: 15px;
+  background: var(--glass);
+  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  border: 1px solid var(--glass-edge);
+  border-left-width: 3px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition:
+    transform 0.14s ease,
+    border-color 0.16s ease,
+    background 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.shipment-ticket:hover {
+  background: var(--glass-strong);
+  transform: translateY(-1px);
+  box-shadow: var(--glass-shadow);
+}
+
+.shipment-ticket.selected {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--glass-edge));
+  background: var(--glass-strong);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 26%, transparent),
+    var(--glass-shadow);
+}
+
+.shipment-ticket-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.shipment-resi {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ticket-flag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex: none;
+  background: var(--surface-2);
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.ticket-flag.priority {
+  background: color-mix(in srgb, var(--primary) 13%, var(--surface));
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--primary) 34%, transparent);
+}
+
+.ticket-flag.cod {
+  background: color-mix(in srgb, var(--success) 13%, var(--surface));
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 32%, transparent);
+}
+
+.shipment-ticket-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.shipment-recipient {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shipment-address {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.shipment-address svg {
+  flex: none;
+  opacity: 0.72;
+}
+
+.shipment-address span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shipment-ticket-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.shipment-meta-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.shipment-courier-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.shipment-courier-chip strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.shipment-dot-sep {
+  opacity: 0.45;
+}
+
+.shipment-weight {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.shipment-muted {
+  color: var(--muted);
+}
+
+.shipment-route-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  padding: 3px 6px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.shipment-route-link:hover {
+  background: var(--glass-hover);
+}
+
+/* Dispatch: 3-Column Full-Width Modular Manifest Waybill Deck */
+.manifest-deck-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px;
+  margin-top: 4px;
+}
+
+.manifest-waybill-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 13px;
+  border-radius: 17px;
+  background: var(--glass);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--shadow-sm);
+  transition:
+    transform 0.14s ease,
+    border-color 0.16s ease,
+    background 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.manifest-waybill-card:hover {
+  background: var(--glass-strong);
+  transform: translateY(-1px);
+  box-shadow: var(--glass-shadow);
+}
+
+.manifest-waybill-card.focused {
+  border-color: color-mix(in srgb, var(--primary) 52%, var(--glass-edge));
+  background: var(--glass-strong);
+}
+
+.manifest-card-accent {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  opacity: 0.9;
+}
+
+.manifest-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.manifest-card-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.manifest-resi {
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0.02em;
+}
+
+.manifest-zone {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.manifest-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.manifest-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.manifest-recipient {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.manifest-address {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.42;
+}
+
+.manifest-address svg {
+  flex: none;
+  margin-top: 2px;
+  opacity: 0.7;
+}
+
+.manifest-address span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.manifest-card-specs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.manifest-weight-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.manifest-card-dock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+}
+
+.manifest-fleet-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+}
+
+.manifest-fleet-select {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  width: 100%;
+  min-width: 0;
+  outline: none;
+  cursor: pointer;
+}
+
+select option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.manifest-focus-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--glass-strong);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex: none;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.manifest-focus-btn:hover {
+  border-color: var(--primary);
+}
+
+.manifest-focus-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
 @media (max-width: 1120px) {
   .cmd-spark-strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2659,13 +3085,18 @@ textarea:focus-visible {
   .bento-main-grid {
     grid-template-columns: 1fr;
   }
+  .manifest-deck-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 720px) {
   .cmd-spark-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .bento-vehicle-card {
+  .bento-vehicle-card,
+  .shipment-card-grid,
+  .manifest-deck-grid {
     grid-template-columns: 1fr;
   }
   .bento-spec-grid {

@@ -98,7 +98,9 @@ export default function App() {
   const [activePage, setActivePage] = useState<AdminPage>("overview")
   const [accountTab, setAccountTab] = useState<AccountTab>("profile")
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false)
   const profileMenuRef = useRef<HTMLDivElement>(null)
+  const statusMenuRef = useRef<HTMLDivElement>(null)
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -159,20 +161,29 @@ export default function App() {
     } catch {}
   }, [loginHistory])
 
-  // Close profile menu when clicking outside
+  // Close topbar popovers when clicking outside
   useEffect(() => {
-    if (!profileMenuOpen) return
+    if (!profileMenuOpen && !statusMenuOpen) return
     const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as Node
       if (
+        profileMenuOpen &&
         profileMenuRef.current &&
-        !profileMenuRef.current.contains(e.target as Node)
+        !profileMenuRef.current.contains(target)
       ) {
         setProfileMenuOpen(false)
+      }
+      if (
+        statusMenuOpen &&
+        statusMenuRef.current &&
+        !statusMenuRef.current.contains(target)
+      ) {
+        setStatusMenuOpen(false)
       }
     }
     document.addEventListener("mousedown", handleClickOutside)
     return () => document.removeEventListener("mousedown", handleClickOutside)
-  }, [profileMenuOpen])
+  }, [profileMenuOpen, statusMenuOpen])
 
   // Re-run clean automatic allocation whenever packages or fleet availability changes
   useEffect(() => {
@@ -476,8 +487,68 @@ export default function App() {
   }
 
   const currentMeta = PAGE_META[activePage]
-  const activeFleetCount = fleet.filter((f) => f.status !== "rest").length
+  const activeFleetUnits = fleet.filter((f) => f.status !== "rest")
+  const activeFleetCount = activeFleetUnits.length
+  const dispatchedFleetCount = activeFleetUnits.filter(
+    (f) => f.status === "dispatched",
+  ).length
   const activeDocCount = documents.filter((d) => d.active).length
+
+  const assignmentMap = new Map(summary.assignments.map((a) => [a.fleetId, a]))
+  const activeAssignments = activeFleetUnits
+    .map((f) => assignmentMap.get(f.id))
+    .filter((a): a is NonNullable<typeof a> => Boolean(a))
+
+  const overloadedCount = activeAssignments.filter(
+    (a) => !a.isWithinLimit || a.capacityPct > 100 || a.hoursPct > 100,
+  ).length
+  const tightCount = activeAssignments.filter(
+    (a) =>
+      a.isWithinLimit &&
+      a.capacityPct <= 100 &&
+      a.hoursPct <= 100 &&
+      (a.capacityPct >= 80 || a.hoursPct >= 80),
+  ).length
+  const unassignedCount = summary.unassigned.length
+
+  const liveFleetStatus: { tone: "ok" | "warn" | "danger"; label: string } =
+    activeFleetCount === 0
+      ? { tone: "danger", label: "Tidak Ada Armada Aktif" }
+      : overloadedCount > 0 && unassignedCount > 0
+        ? {
+            tone: "danger",
+            label: `${overloadedCount} Melebihi · ${unassignedCount} Tertunda`,
+          }
+        : overloadedCount > 0
+          ? {
+              tone: "danger",
+              label: `${overloadedCount} Armada Melebihi Batas`,
+            }
+          : unassignedCount > 0
+            ? {
+                tone: "danger",
+                label: `${unassignedCount} Paket Belum Terbagi`,
+              }
+            : tightCount > 0
+              ? {
+                  tone: "warn",
+                  label: `${tightCount} Armada Mepet · ${activeFleetCount} Aktif`,
+                }
+              : dispatchedFleetCount === activeFleetCount
+                ? {
+                    tone: "ok",
+                    label: `${dispatchedFleetCount} Armada di Jalan`,
+                  }
+                : dispatchedFleetCount > 0
+                  ? {
+                      tone: "ok",
+                      label: `${dispatchedFleetCount}/${activeFleetCount} Armada di Jalan`,
+                    }
+                  : {
+                      tone: "ok",
+                      label: `${activeFleetCount} Armada Siap · Muatan Aman`,
+                    }
+
   const userInitials = currentUser.name
     .split(" ")
     .filter(Boolean)
@@ -521,18 +592,130 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
-            <span className="status-pill-inline">
-              <span
-                className={`status-dot ${
-                  summary.allCompliant ? "ok" : "danger"
-                }`}
-              />
-              <span>
-                {summary.allCompliant
-                  ? "Semua Armada Aman"
-                  : "Perlu Penyesuaian Armada"}
-              </span>
-            </span>
+            <div className="status-menu-wrap" ref={statusMenuRef}>
+              <button
+                type="button"
+                className={`status-pill-inline interactive ${statusMenuOpen ? "open" : ""}`}
+                aria-expanded={statusMenuOpen}
+                aria-label="Lihat ringkasan status armada secara langsung"
+                onClick={() => {
+                  setProfileMenuOpen(false)
+                  setStatusMenuOpen((prev) => !prev)
+                }}
+              >
+                <span className={`status-dot live-pulse ${liveFleetStatus.tone}`} />
+                <span>{liveFleetStatus.label}</span>
+                <span className={`status-pill-chevron ${statusMenuOpen ? "open" : ""}`}>
+                  <AdminIcon name="chevron" size={13} />
+                </span>
+              </button>
+
+              {statusMenuOpen && (
+                <div className="status-popover" role="dialog" aria-label="Status armada langsung">
+                  <div className="status-popover-head">
+                    <div>
+                      <strong>Kondisi Armada Saat Ini</strong>
+                      <span>
+                        {summary.totalPackages} paket · {summary.totalWeightKg} kg ·{" "}
+                        {summary.totalDistanceKm} km
+                      </span>
+                    </div>
+                  </div>
+
+                  {unassignedCount > 0 && (
+                    <div className="status-popover-alert">
+                      {unassignedCount} paket belum mendapat armada dan perlu penyesuaian.
+                    </div>
+                  )}
+
+                  <div className="status-popover-list">
+                    {fleet.map((unit) => {
+                      const asg = assignmentMap.get(unit.id)
+                      const isRest = unit.status === "rest"
+                      const isOver = Boolean(
+                        !isRest &&
+                          asg &&
+                          (!asg.isWithinLimit ||
+                            asg.capacityPct > 100 ||
+                            asg.hoursPct > 100),
+                      )
+                      const isTight = Boolean(
+                        !isRest &&
+                          !isOver &&
+                          asg &&
+                          (asg.capacityPct >= 80 || asg.hoursPct >= 80),
+                      )
+                      const rowTone = isRest
+                        ? "muted"
+                        : isOver
+                          ? "danger"
+                          : isTight
+                            ? "warn"
+                            : "ok"
+                      const rowLabel = isRest
+                        ? "Istirahat"
+                        : isOver
+                          ? "Melebihi"
+                          : isTight
+                            ? "Mepet"
+                            : unit.status === "dispatched"
+                              ? "Di Jalan"
+                              : "Aman"
+
+                      return (
+                        <button
+                          key={unit.id}
+                          type="button"
+                          className="status-popover-row"
+                          onClick={() => {
+                            setStatusMenuOpen(false)
+                            setInspectedFleetId(unit.id)
+                            setActivePage("dispatch")
+                          }}
+                        >
+                          <div className="status-popover-row-main">
+                            <strong>
+                              {unit.code} · {unit.courierName}
+                            </strong>
+                            <span>
+                              {isRest
+                                ? `${unit.vehicleLabel} · tidak aktif`
+                                : `${asg?.packages.length || 0} pkt · ${asg?.totalWeightKg || 0}/${unit.maxWeightKg} kg · ${asg?.totalWorkHours || 0}/${unit.maxWorkHours} jam`}
+                            </span>
+                          </div>
+                          <span className={`status-row-text ${rowTone}`}>
+                            {rowLabel}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div className="status-popover-foot">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setStatusMenuOpen(false)
+                        setActivePage("dispatch")
+                      }}
+                    >
+                      Pembagian Tugas
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setStatusMenuOpen(false)
+                        setActivePage("fleet")
+                      }}
+                    >
+                      Atur Armada
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Top-Right Profile Icon & Glass Popover Menu */}
             <div className="profile-menu-wrap" ref={profileMenuRef}>
@@ -541,7 +724,10 @@ export default function App() {
                 className={`topbar-profile-btn ${profileMenuOpen ? "open" : ""}`}
                 aria-label="Menu profil dan pengaturan akun"
                 aria-expanded={profileMenuOpen}
-                onClick={() => setProfileMenuOpen((prev) => !prev)}
+                onClick={() => {
+                  setStatusMenuOpen(false)
+                  setProfileMenuOpen((prev) => !prev)
+                }}
               >
                 <span className="profile-avatar-circle">
                   {currentUser.avatarUrl ? (

@@ -606,18 +606,15 @@ export default function OverviewPage({
           </div>
 
           <div className="cmd-stat-trio">
-            <div className="cmd-stat-item">
-              <span className="status-dot ok" />
+            <div className="cmd-stat-item ok">
               <strong>{statCounts.safe}</strong>
               <span>Aman</span>
             </div>
-            <div className="cmd-stat-item">
-              <span className="status-dot warn" />
+            <div className="cmd-stat-item warn">
               <strong>{statCounts.tight}</strong>
               <span>Mepet</span>
             </div>
-            <div className="cmd-stat-item">
-              <span className="status-dot danger" />
+            <div className="cmd-stat-item danger">
               <strong>{statCounts.alert}</strong>
               <span>Melebihi</span>
             </div>

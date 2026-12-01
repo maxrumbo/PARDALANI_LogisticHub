@@ -1,65 +1,152 @@
-# Dokumentasi Proyek: PARDALANI - AI Courier Copilot
+<div align="center">
+  <h1><img src="./public/favicon.svg" alt="PARDALANI" width="36" height="36" align="absmiddle" />&nbsp;&nbsp;PARDALANI</h1>
 
-Aplikasi asisten kurir AI berbasis mobile (*plek-ketiplek* dengan desain Figma) menggunakan **React 19 + Tailwind CSS + Capacitor** untuk Frontend/Mobile dan **Go Fiber** untuk Backend API.
+  <p>
+    <strong>Platform Operasional Pengantaran &amp; Asisten Kurir</strong><br />
+    Monorepo terpadu untuk koordinator hub dan kurir lapangan koridor <strong>Porsea – Laguboti – Balige</strong>.
+  </p>
+
+  <p>
+    <img src="https://img.shields.io/badge/React-19-1b2143?style=flat-square&logo=react&logoColor=c9f43b" alt="React 19" />
+    <img src="https://img.shields.io/badge/TypeScript-5.7-1b2143?style=flat-square&logo=typescript&logoColor=c9f43b" alt="TypeScript 5.7" />
+    <img src="https://img.shields.io/badge/Tailwind_CSS-v4-1b2143?style=flat-square&logo=tailwindcss&logoColor=c9f43b" alt="Tailwind CSS v4" />
+    <img src="https://img.shields.io/badge/Capacitor-8-1b2143?style=flat-square&logo=capacitor&logoColor=c9f43b" alt="Capacitor 8" />
+    <img src="https://img.shields.io/badge/Leaflet_+_OSRM-Real_Map-1b2143?style=flat-square&logo=leaflet&logoColor=c9f43b" alt="Leaflet OSRM" />
+    <img src="https://img.shields.io/badge/Go_Fiber-Backend-1b2143?style=flat-square&logo=go&logoColor=c9f43b" alt="Go Fiber" />
+  </p>
+</div>
 
 ---
 
-## 1. Spesifikasi Stack Teknologi
+## Arsitektur Ekosistem
 
-- **Frontend & Mobile:** React 19, Tailwind CSS v4, Vite, Capacitor Mobile
-  - Source Web: `src/` (`App.tsx`, `index.css`, `main.tsx`)
-  - Native Android Container: `android/`
-- **Backend API:** Go Fiber (Golang) — Folder: `backend/`
-- **Database:** MongoDB (Port 27017) & Redis (Port 6379) via Docker Compose
+```mermaid
+flowchart LR
+    Coord["Koordinator Hub"] --> Admin["Pardalani Web Admin\nReact 19 + Leaflet\nPort 8444"]
+    Courier["Kurir Lapangan"] --> Mobile["Pardalani Mobile\nReact 19 + Capacitor\nPort 8443 / APK"]
+
+    Admin --> Map["OpenStreetMap + OSRM\nPeta & Jalur Jalan Asli"]
+    Admin --> API["Backend API\nGo Fiber\nPort 8080"]
+    Mobile --> API
+
+    API --> Mongo["MongoDB\nPort 27017"]
+    API --> Redis["Redis\nPort 6379"]
+```
 
 ---
 
-## 2. Cara Menjalankan Proyek
+## Visual Armada Operasional
 
-### Langkah 1: Jalankan Database (Docker)
-Masuk ke folder backend lalu jalankan:
+Tiga kategori armada utama yang dikelola secara otomatis oleh sistem berdasarkan kapasitas berat, dimensi barang, dan jam kerja shift:
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="./admin-web/public/vehicles/motor-bebek.jpg" alt="Motor Bebek" width="240" /><br />
+      <strong>Motor Bebek</strong><br />
+      <sub>Maks. 30 kg · 8 jam/shift · Paket Reguler &amp; Prioritas</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./admin-web/public/vehicles/motor-matik.jpg" alt="Motor Matik" width="240" /><br />
+      <strong>Motor Matik</strong><br />
+      <sub>Maks. 25 kg · 8 jam/shift · Pengantaran Cepat &amp; Gang Sempit</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="./admin-web/public/vehicles/mobil-box.jpg" alt="Mobil Box" width="240" /><br />
+      <strong>Mobil Box</strong><br />
+      <sub>Maks. 150 kg · 8 jam/shift · Barang Besar &amp; Kargo Hub</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Struktur Monorepo
+
+| Proyek | Direktori | Port Lokal | Fungsi Utama |
+| :--- | :--- | :--- | :--- |
+| **Pardalani Web Admin** | `admin-web/` | `http://localhost:8444` | Pusat kontrol hub, peta rute real-time, pembagian tugas, armada, SOP, dan manajemen akun |
+| **Pardalani Mobile** | `src/` &amp; `android/` | `http://localhost:8443` | Aplikasi asisten kurir harian (browser preview &amp; build native Android APK) |
+| **Backend API** | `backend/` | `http://localhost:8080` | Layanan API Go Fiber dengan penyimpanan MongoDB &amp; Redis |
+
+```text
+PARDALANI/
+├── src/                # Source aplikasi Pardalani Mobile (Kurir)
+├── android/            # Proyek native Android (Capacitor)
+├── public/             # Aset statis Mobile (termasuk favicon)
+├── admin-web/          # Proyek terisolasi Pardalani Web Admin
+│   ├── public/         # Favicon & aset render studio armada
+│   └── src/            # Halaman Overview, Dispatch, Fleet, SOP, Login, Account
+└── backend/            # Server Go Fiber & Docker Compose (MongoDB + Redis)
+```
+
+---
+
+## Alur Kerja Operasional
+
+```mermaid
+flowchart LR
+    S1["1. Manifest Paket\nImport CSV / Input Manual\nSkenario 15 · 30 · 50"] --> S2["2. Pembagian Armada\nValidasi Kapasitas &\nShift 8 Jam Otomatis"]
+    S2 --> S3["3. Pemetaan Rute\nJalur Jalan OSRM\nPorsea · Laguboti · Balige"]
+    S3 --> S4["4. Kirim ke Kurir\nSinkron Tugas & Panduan\nSOP di Pardalani Mobile"]
+```
+
+---
+
+## Ringkasan Fitur
+
+| Pardalani Web Admin (`admin-web/`) | Pardalani Mobile (`src/`) |
+| :--- | :--- |
+| **Ringkasan (Map Command Center):** Peta OSM + OSRM interaktif, filter zona/skenario, inspektor armada mengambang, grafik sparkline, dan kartu tiket pengiriman. | **Asisten Kurir:** Navigasi cepat rute harian, draf pesan pelanggan, cek resi, dan bantuan operasional langsung dari layar ponsel. |
+| **Pembagian Tugas (Editorial Bento):** Showcase kendaraan studio, timeline rute bertitik dengan ETA, peta fokus kurir, dan kartu manifest dengan pindah armada cepat. | **Audit Beban & Tugas:** Pemantauan paket, kapasitas bawaan, dan urutan pemberhentian koridor Toba secara ringkas. |
+| **Armada &amp; Panduan SOP:** Pengaturan kapasitas/status kurir (Siap, Di Jalan, Istirahat) serta pencarian cepat SOP operasional. | **Panduan SOP Lapangan:** Akses cepat aturan COD, barang rentan, dan prosedur pengiriman langsung saat bertugas. |
+| **Autentikasi &amp; Profil:** Halaman login, status armada dinamis di topbar, unggah foto profil, dan manajemen akun pengelola depot. | **Tema &amp; Native Android:** Mode Terang &amp; Gelap selaras Web Admin, siap di-build ke APK melalui Capacitor. |
+
+---
+
+## Cara Menjalankan
+
+### 1. Pardalani Web Admin
+
+```bash
+npm --prefix admin-web install
+npm --prefix admin-web run dev
+```
+
+Akses di `http://localhost:8444`.
+
+**Akun Demo Login:**
+
+| Peran | Email | Kata Sandi |
+| :--- | :--- | :--- |
+| Koordinator Hub | `admin@pardalani.id` | `admin123` |
+| Supervisor Rute | `rahel@pardalani.id` | `rahel123` |
+| Admin Gudang | `arya@pardalani.id` | `arya123` |
+
+### 2. Pardalani Mobile
+
+**Mode Browser:**
+
+```bash
+npm install
+npm run dev
+```
+
+Akses di `http://localhost:8443` (gunakan *Device Toolbar* browser untuk rasio layar ponsel).
+
+**Build Native Android (Capacitor):**
+
+```bash
+npm run build:mobile
+npm run open:android
+```
+
+### 3. Backend API (Opsional)
+
 ```bash
 cd backend
 docker compose up -d
-```
-
-### Langkah 2: Jalankan Server Backend (Go Fiber)
-Buka tab terminal pertama, masuk ke folder backend dan jalankan server:
-```bash
-cd backend
 go run main.go
 ```
-Server backend akan aktif di `http://localhost:8080`.
 
-### Langkah 3: Jalankan Frontend / Mobile
-
-#### A. Preview di Browser (Cepat & Ringan)
-Buka tab terminal kedua di root proyek:
-```bash
-npm run dev
-```
-Buka URL `http://localhost:5173` di browser. Gunakan mode responsive/device toolbar (`Ctrl + Shift + M`) untuk melihat tampilan dalam rasio layar HP.
-
-#### B. Menjalankan di HP Android / Emulator (Native APK)
-1. Build web dan sinkronkan ke proyek Android:
-   ```bash
-   npm run build:mobile
-   ```
-2. Buka proyek di Android Studio:
-   ```bash
-   npm run open:android
-   ```
-   Lalu klik tombol **Run** ▶️ untuk menginstal ke HP atau pilih **Build APK** untuk membuat file `.apk`.
-
----
-
-## 3. Fitur Utama UI (PARDALANI)
-
-- **Header Banner "Horas, Kurir."**: Status metrik perhentian, paket, dan estimasi waktu.
-- **Quick Action Chips**: Akses cepat optimasi rute, draft WhatsApp, cek resi, dan scan alamat.
-- **Dua Pilihan Tema**: Mode Terang (*Soft Grey & White*) dan Mode Gelap (*Deep Charcoal & Volt Lime Green*).
-- **Sidebar Drawer**: Riwayat percakapan terkelompok (Hari ini, Kemarin, Sebelumnya) dengan opsi pin, rename, share, dan delete.
-- **Modal Interaktif**:
-  - *Rute Tersimpan* (MDN-01, MDN-04, MDN-07)
-  - *Log Pengantaran*
-  - *Profil & Pengaturan* (4 Tab: Profil, Preferensi Tema & Bahasa, Parameter AI, Pusat Bantuan)
+Server API berjalan di `http://localhost:8080`.

@@ -21,6 +21,13 @@ export type AdminIconName =
   | "refresh"
   | "warning"
   | "panelLeft"
+  | "user"
+  | "shield"
+  | "lock"
+  | "eye"
+  | "eyeOff"
+  | "logout"
+  | "key"
 
 export function BrandMark({ size = 36 }: { size?: number }) {
   return (
@@ -223,6 +230,50 @@ export function AdminIcon({
       <>
         <rect x="3" y="4" width="18" height="16" rx="3" />
         <path d="M9 4v16" />
+      </>
+    ),
+    user: (
+      <>
+        <circle cx="12" cy="8" r="4" />
+        <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
+      </>
+    ),
+    shield: (
+      <>
+        <path d="M12 3 5 6v6c0 4.6 3 7.8 7 9 4-1.2 7-4.4 7-9V6l-7-3Z" />
+        <path d="m9.5 12 1.8 1.8 3.7-3.8" />
+      </>
+    ),
+    lock: (
+      <>
+        <rect x="4" y="11" width="16" height="10" rx="2.5" />
+        <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+      </>
+    ),
+    eye: (
+      <>
+        <path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z" />
+        <circle cx="12" cy="12" r="2.7" />
+      </>
+    ),
+    eyeOff: (
+      <>
+        <path d="M3 3l18 18" />
+        <path d="M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5" />
+        <path d="M9.4 5.2A10.2 10.2 0 0 1 12 5c6 0 9.5 7 9.5 7a16.8 16.8 0 0 1-3.3 4.1" />
+        <path d="M6.4 6.4C4 8.2 2.5 12 2.5 12s3.5 7 9.5 7c1.4 0 2.7-.3 3.9-.9" />
+      </>
+    ),
+    logout: (
+      <>
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+        <path d="m16 17 5-5-5-5M21 12H9" />
+      </>
+    ),
+    key: (
+      <>
+        <circle cx="7.5" cy="15.5" r="4" />
+        <path d="m21 2-9.6 9.6M15.5 7.5l3 3" />
       </>
     ),
   }

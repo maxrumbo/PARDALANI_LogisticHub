@@ -10,18 +10,25 @@ import type {
 } from "../types/logistics"
 import { HUB_ORIGIN } from "./mockData"
 
-function euclideanDist(
-  a: { x: number; y: number },
-  b: { x: number; y: number },
+function haversineKm(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
 ): number {
-  const dx = a.x - b.x
-  const dy = a.y - b.y
-  return Math.sqrt(dx * dx + dy * dy)
+  const R = 6371
+  const toRad = (deg: number) => (deg * Math.PI) / 180
+  const dLat = toRad(b.lat - a.lat)
+  const dLng = toRad(b.lng - a.lng)
+  const sinLat = Math.sin(dLat / 2)
+  const sinLng = Math.sin(dLng / 2)
+  const h =
+    sinLat * sinLat +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * sinLng * sinLng
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h))
 }
 
 /**
  * Computes an ordered delivery route starting from Hub Laguboti using
- * priority-aware nearest-corridor heuristic (mirrors M1 A* corridor routing).
+ * priority-aware Haversine corridor heuristic (mirrors M1 A* corridor routing).
  * Ready to swap to POST /api/m1/route-batch when connected to Python service.
  */
 function orderRouteForFleet(
@@ -32,7 +39,7 @@ function orderRouteForFleet(
   const remaining = [...packages]
   const ordered: ManifestPackage[] = []
   let current: GeoCoord = HUB_ORIGIN.coord
-  let pixelDist = 0
+  let kmSum = 0
 
   while (remaining.length > 0) {
     let bestIdx = 0
@@ -40,8 +47,7 @@ function orderRouteForFleet(
 
     for (let i = 0; i < remaining.length; i++) {
       const pkg = remaining[i]
-      const rawDist = euclideanDist(current, pkg.coord)
-      // Priority stops receive stronger preference without causing extreme detours
+      const rawDist = haversineKm(current, pkg.coord)
       const score = pkg.isPriority ? rawDist * 0.62 : rawDist
       if (score < bestScore) {
         bestScore = score
@@ -50,20 +56,17 @@ function orderRouteForFleet(
     }
 
     const [chosen] = remaining.splice(bestIdx, 1)
-    pixelDist += euclideanDist(current, chosen.coord)
+    kmSum += haversineKm(current, chosen.coord)
     current = chosen.coord
     ordered.push(chosen)
   }
 
-  // Convert normalized Toba map distance to realistic corridor kilometers
-  const approxKm = Math.max(
-    ordered.reduce((max, p) => Math.max(max, p.distanceFromHubKm), 0) * 1.12,
-    pixelDist * 0.036,
-  )
+  // Apply road tortuosity factor (~1.28x over straight-line Haversine in Toba hills)
+  const roadKm = Math.max(1.2, kmSum * 1.28)
 
   return {
     ordered,
-    totalDistanceKm: Number(approxKm.toFixed(1)),
+    totalDistanceKm: Number(roadKm.toFixed(1)),
   }
 }
 
@@ -333,10 +336,10 @@ export function parseCsvManifest(csvText: string): ManifestPackage[] {
 
     const baseCoord =
       zone === "Porsea"
-        ? { x: 780, y: 155 }
+        ? { lat: 2.4435, lng: 99.1592 }
         : zone === "Balige"
-          ? { x: 230, y: 365 }
-          : { x: 510, y: 265 }
+          ? { lat: 2.3335, lng: 99.0635 }
+          : { lat: 2.3555, lng: 99.1282 }
 
     parsed.push({
       id: `csv_${Date.now()}_${i}`,
@@ -347,8 +350,8 @@ export function parseCsvManifest(csvText: string): ManifestPackage[] {
       landmark: "Impor Manifest CSV",
       zone,
       coord: {
-        x: baseCoord.x + ((i * 23) % 70) - 35,
-        y: baseCoord.y + ((i * 17) % 50) - 25,
+        lat: Number((baseCoord.lat + (((i * 7) % 9) - 4) * 0.0012).toFixed(5)),
+        lng: Number((baseCoord.lng + (((i * 11) % 9) - 4) * 0.0014).toFixed(5)),
         zone,
       },
       weightKg,

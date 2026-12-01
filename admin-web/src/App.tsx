@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { AdminIcon } from "./components/Icons"
 import Sidebar from "./components/Sidebar"
+import AccountPage from "./pages/AccountPage"
 import DispatchPage from "./pages/DispatchPage"
 import FleetPage from "./pages/FleetPage"
 import KnowledgePage from "./pages/KnowledgePage"
+import LoginPage from "./pages/LoginPage"
 import OverviewPage from "./pages/OverviewPage"
 import {
   buildAssignmentForFleet,
@@ -12,13 +14,18 @@ import {
 } from "./services/adminEngine"
 import {
   generateManifestScenario,
+  INITIAL_ADMIN_ACCOUNTS,
   INITIAL_FLEET,
+  INITIAL_LOGIN_ACTIVITY,
   INITIAL_SOP_DOCUMENTS,
 } from "./services/mockData"
 import type {
+  AccountTab,
+  AdminAccount,
   AdminPage,
   DispatchSummary,
   FleetUnit,
+  LoginActivity,
   ManifestPackage,
   PackageScenario,
   SopDocument,
@@ -42,6 +49,10 @@ const PAGE_META: Record<AdminPage, { title: string; subtitle: string }> = {
     title: "Pustaka SOP",
     subtitle: "Kelola 28 dokumen resmi yang menjadi rujukan cepat kurir di lapangan.",
   },
+  account: {
+    title: "Akun & Manajemen Login",
+    subtitle: "Atur profil pengelola, keamanan kata sandi, dan akses masuk dashboard.",
+  },
 }
 
 export default function App() {
@@ -52,7 +63,43 @@ export default function App() {
       return "light"
     }
   })
+
+  // Admin accounts & auth session state
+  const [accounts, setAccounts] = useState<AdminAccount[]>(() => {
+    try {
+      const saved = localStorage.getItem("pardalani_admin_accounts")
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      }
+    } catch {}
+    return INITIAL_ADMIN_ACCOUNTS
+  })
+
+  const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem("pardalani_admin_session_id")
+    } catch {
+      return null
+    }
+  })
+
+  const [loginHistory, setLoginHistory] = useState<LoginActivity[]>(() => {
+    try {
+      const saved = localStorage.getItem("pardalani_admin_login_logs")
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      }
+    } catch {}
+    return INITIAL_LOGIN_ACTIVITY
+  })
+
   const [activePage, setActivePage] = useState<AdminPage>("overview")
+  const [accountTab, setAccountTab] = useState<AccountTab>("profile")
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+  const profileMenuRef = useRef<HTMLDivElement>(null)
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem("pardalani_admin_sidebar") === "collapsed"
@@ -83,6 +130,8 @@ export default function App() {
     ),
   )
 
+  const currentUser = accounts.find((a) => a.id === currentUserId) || null
+
   const showToast = (msg: string) => {
     setToast(msg)
     window.setTimeout(() => setToast(""), 2600)
@@ -95,6 +144,36 @@ export default function App() {
     } catch {}
   }, [theme])
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("pardalani_admin_accounts", JSON.stringify(accounts))
+    } catch {}
+  }, [accounts])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "pardalani_admin_login_logs",
+        JSON.stringify(loginHistory),
+      )
+    } catch {}
+  }, [loginHistory])
+
+  // Close profile menu when clicking outside
+  useEffect(() => {
+    if (!profileMenuOpen) return
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        profileMenuRef.current &&
+        !profileMenuRef.current.contains(e.target as Node)
+      ) {
+        setProfileMenuOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside)
+    return () => document.removeEventListener("mousedown", handleClickOutside)
+  }, [profileMenuOpen])
+
   // Re-run clean automatic allocation whenever packages or fleet availability changes
   useEffect(() => {
     let active = true
@@ -105,6 +184,130 @@ export default function App() {
       active = false
     }
   }, [packages, fleet])
+
+  const formatNowLabel = () => {
+    const time = new Intl.DateTimeFormat("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date())
+    return `Hari ini, ${time}`
+  }
+
+  const handleLoginSuccess = (account: AdminAccount, remember: boolean) => {
+    const nowLabel = formatNowLabel()
+    setCurrentUserId(account.id)
+    setActivePage("overview")
+    try {
+      if (remember) {
+        localStorage.setItem("pardalani_admin_session_id", account.id)
+      } else {
+        localStorage.removeItem("pardalani_admin_session_id")
+      }
+    } catch {}
+
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === account.id ? { ...a, lastLoginAt: nowLabel } : a,
+      ),
+    )
+    setLoginHistory((prev) => [
+      {
+        id: `log_${Date.now()}`,
+        accountEmail: account.email,
+        accountName: account.name,
+        device: "Browser Web · Desktop",
+        location: `${account.hubName}, Toba`,
+        time: nowLabel,
+        status: "active",
+      },
+      ...prev.map((item) =>
+        item.status === "active"
+          ? { ...item, status: "success" as const }
+          : item,
+      ),
+    ])
+    showToast(`Selamat datang, ${account.name}`)
+  }
+
+  const handleRecordFailedAttempt = (email: string) => {
+    setLoginHistory((prev) => [
+      {
+        id: `log_fail_${Date.now()}`,
+        accountEmail: email,
+        accountName: "Percobaan Gagal",
+        device: "Browser Web · Desktop",
+        location: "Toba, Sumatera Utara",
+        time: formatNowLabel(),
+        status: "blocked",
+      },
+      ...prev,
+    ])
+  }
+
+  const handleLogout = () => {
+    setProfileMenuOpen(false)
+    setCurrentUserId(null)
+    try {
+      localStorage.removeItem("pardalani_admin_session_id")
+    } catch {}
+    showToast("Anda telah keluar dari dashboard")
+  }
+
+  const handleUpdateProfile = (updated: Partial<AdminAccount>) => {
+    if (!currentUser) return
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === currentUser.id ? { ...a, ...updated } : a)),
+    )
+    showToast("Pengaturan akun berhasil disimpan")
+  }
+
+  const handleChangePassword = (currentPwd: string, nextPwd: string) => {
+    if (!currentUser || currentUser.password !== currentPwd) return false
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === currentUser.id ? { ...a, password: nextPwd } : a,
+      ),
+    )
+    showToast("Kata sandi berhasil diperbarui")
+    return true
+  }
+
+  const handleAddAdminAccount = (newAcc: AdminAccount) => {
+    setAccounts((prev) => [newAcc, ...prev])
+    showToast(`Akun admin "${newAcc.name}" berhasil dibuat`)
+  }
+
+  const handleToggleAdminActive = (accountId: string) => {
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === accountId ? { ...a, active: !a.active } : a)),
+    )
+    showToast("Status akses akun admin diperbarui")
+  }
+
+  const handleResetAdminPassword = (accountId: string) => {
+    const target = accounts.find((a) => a.id === accountId)
+    if (!target) return
+    setAccounts((prev) =>
+      prev.map((a) =>
+        a.id === accountId ? { ...a, password: "pardalani123" } : a,
+      ),
+    )
+    showToast(`Sandi ${target.name} direset ke "pardalani123"`)
+  }
+
+  const handleRevokeOtherSessions = () => {
+    setLoginHistory((prev) =>
+      prev.map((entry, idx) =>
+        idx === 0 && entry.status === "active"
+          ? entry
+          : entry.status === "active"
+            ? { ...entry, status: "success" as const }
+            : entry,
+      ),
+    )
+    showToast("Seluruh sesi perangkat lain berhasil diputus")
+  }
 
   const handleChangeScenario = (next: PackageScenario) => {
     setScenario(next)
@@ -222,10 +425,6 @@ export default function App() {
     setActivePage("dispatch")
   }
 
-  const currentMeta = PAGE_META[activePage]
-  const activeFleetCount = fleet.filter((f) => f.status !== "rest").length
-  const activeDocCount = documents.filter((d) => d.active).length
-
   const toggleSidebarCollapsed = () => {
     setSidebarCollapsed((prev) => {
       const next = !prev
@@ -238,6 +437,45 @@ export default function App() {
       return next
     })
   }
+
+  const openAccountSection = (tab: AccountTab) => {
+    setAccountTab(tab)
+    setActivePage("account")
+    setProfileMenuOpen(false)
+  }
+
+  // Render Login Page when not authenticated
+  if (!currentUser) {
+    return (
+      <>
+        <LoginPage
+          theme={theme}
+          onToggleTheme={() =>
+            setTheme((prev) => (prev === "dark" ? "light" : "dark"))
+          }
+          accounts={accounts}
+          onLoginSuccess={handleLoginSuccess}
+          onRecordFailedAttempt={handleRecordFailedAttempt}
+        />
+        {toast && (
+          <div className="admin-toast" role="status" aria-live="polite">
+            <AdminIcon name="check" size={15} />
+            <span>{toast}</span>
+          </div>
+        )}
+      </>
+    )
+  }
+
+  const currentMeta = PAGE_META[activePage]
+  const activeFleetCount = fleet.filter((f) => f.status !== "rest").length
+  const activeDocCount = documents.filter((d) => d.active).length
+  const userInitials = currentUser.name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join("")
 
   return (
     <div className="admin-shell" data-theme={theme}>
@@ -273,6 +511,7 @@ export default function App() {
               <p>{currentMeta.subtitle}</p>
             </div>
           </div>
+
           <div className="topbar-right">
             <span className="status-pill-inline">
               <span
@@ -286,23 +525,90 @@ export default function App() {
                   : "Perlu Penyesuaian Armada"}
               </span>
             </span>
+
+            {/* Top-Right Profile Icon & Glass Popover Menu */}
+            <div className="profile-menu-wrap" ref={profileMenuRef}>
+              <button
+                type="button"
+                className={`topbar-profile-btn ${profileMenuOpen ? "open" : ""}`}
+                aria-label="Menu profil dan pengaturan akun"
+                aria-expanded={profileMenuOpen}
+                onClick={() => setProfileMenuOpen((prev) => !prev)}
+              >
+                <span className="profile-avatar-circle">{userInitials}</span>
+              </button>
+
+              {profileMenuOpen && (
+                <div className="profile-dropdown" role="menu">
+                  <div className="profile-dropdown-head">
+                    <span className="profile-avatar-circle sm">
+                      {userInitials}
+                    </span>
+                    <div className="profile-dropdown-meta">
+                      <strong>{currentUser.name}</strong>
+                      <span>
+                        {currentUser.role} · {currentUser.email}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="profile-dropdown-divider" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="profile-dropdown-item"
+                    onClick={() => openAccountSection("profile")}
+                  >
+                    <AdminIcon name="user" size={15} />
+                    <span>Pengaturan Akun</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="profile-dropdown-item"
+                    onClick={() => openAccountSection("access")}
+                  >
+                    <AdminIcon name="shield" size={15} />
+                    <span>Manajemen Login</span>
+                  </button>
+
+                  <div className="profile-dropdown-divider" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="profile-dropdown-item danger"
+                    onClick={handleLogout}
+                  >
+                    <AdminIcon name="logout" size={15} />
+                    <span>Keluar</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
         <main className="admin-content">
           {activePage === "overview" && (
             <OverviewPage
+              theme={theme}
+              scenario={scenario}
+              onChangeScenario={handleChangeScenario}
               fleet={fleet}
               summary={summary}
               selectedFleetId={selectedFleetOnMap}
               onSelectFleet={setSelectedFleetOnMap}
               onOpenFleetDetail={openFleetFromAnywhere}
+              onDispatchFleet={handleDispatchFleet}
               onNavigate={setActivePage}
             />
           )}
 
           {activePage === "dispatch" && (
             <DispatchPage
+              theme={theme}
               scenario={scenario}
               onChangeScenario={handleChangeScenario}
               fleet={fleet}
@@ -334,6 +640,27 @@ export default function App() {
               documents={documents}
               onToggleDocument={handleToggleDocument}
               onUploadDocument={handleUploadDocument}
+            />
+          )}
+
+          {activePage === "account" && (
+            <AccountPage
+              activeTab={accountTab}
+              onChangeTab={setAccountTab}
+              currentUser={currentUser}
+              accounts={accounts}
+              loginHistory={loginHistory}
+              theme={theme}
+              onToggleTheme={() =>
+                setTheme((prev) => (prev === "dark" ? "light" : "dark"))
+              }
+              onUpdateProfile={handleUpdateProfile}
+              onChangePassword={handleChangePassword}
+              onAddAdminAccount={handleAddAdminAccount}
+              onToggleAdminActive={handleToggleAdminActive}
+              onResetAdminPassword={handleResetAdminPassword}
+              onRevokeOtherSessions={handleRevokeOtherSessions}
+              onLogout={handleLogout}
             />
           )}
         </main>

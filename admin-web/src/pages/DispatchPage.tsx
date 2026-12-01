@@ -1,16 +1,21 @@
-import { useRef, useState } from "react"
-import DetailPanel from "../components/DetailPanel"
-import { AdminIcon, VehicleIcon } from "../components/Icons"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { AdminIcon } from "../components/Icons"
+import TablePagination from "../components/TablePagination"
+import TobaMap from "../components/TobaMap"
 import { parseCsvManifest } from "../services/adminEngine"
+import { HUB_ORIGIN } from "../services/mockData"
 import type {
   DispatchSummary,
   FleetAssignment,
   FleetUnit,
   ManifestPackage,
   PackageScenario,
+  ThemeMode,
+  VehicleKind,
 } from "../types/logistics"
 
 interface DispatchPageProps {
+  theme: ThemeMode
   scenario: PackageScenario
   onChangeScenario: (s: PackageScenario) => void
   fleet: FleetUnit[]
@@ -26,7 +31,21 @@ interface DispatchPageProps {
   onInspectFleet: (fleetId: string | null) => void
 }
 
+const VEHICLE_STUDIO_IMAGE: Record<VehicleKind, string> = {
+  motor_bebek: "/vehicles/motor-bebek.jpg",
+  motor_matik: "/vehicles/motor-matik.jpg",
+  mobil_box: "/vehicles/mobil-box.jpg",
+}
+
+function computeEtaString(index: number): string {
+  const startMinutes = 8 * 60 + 18 + index * 18
+  const hh = Math.floor(startMinutes / 60) % 24
+  const mm = startMinutes % 60
+  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")} WIB`
+}
+
 export default function DispatchPage({
+  theme,
   scenario,
   onChangeScenario,
   fleet,
@@ -51,14 +70,102 @@ export default function DispatchPage({
   const [formWeight, setFormWeight] = useState("3.5")
   const [formCod, setFormCod] = useState("0")
 
-  const fleetMap = new Map(fleet.map((f) => [f.id, f]))
+  // Bottom Manifest History Table filter + pagination (max 10 rows)
+  const [manifestTab, setManifestTab] = useState<
+    "all" | "priority" | "cod" | "large"
+  >("all")
+  const [manifestSearch, setManifestSearch] = useState("")
+  const [manifestPage, setManifestPage] = useState(1)
+
+  const fleetMap = useMemo(
+    () => new Map(fleet.map((f) => [f.id, f])),
+    [fleet],
+  )
   const activeFleetUnits = fleet.filter((f) => f.status !== "rest")
-  const inspectedAssignment: FleetAssignment | undefined = inspectedFleetId
-    ? summary.assignments.find((a) => a.fleetId === inspectedFleetId)
+
+  // Ensure a default courier is always showcased in the Reference 2 Bento
+  const defaultFleetId =
+    summary.assignments.find((a) => a.packages.length > 0)?.fleetId ||
+    fleet[0]?.id ||
+    null
+  const focusedFleetId =
+    inspectedFleetId && fleetMap.has(inspectedFleetId)
+      ? inspectedFleetId
+      : defaultFleetId
+
+  const focusedUnit: FleetUnit | undefined = focusedFleetId
+    ? fleetMap.get(focusedFleetId)
     : undefined
-  const inspectedUnit: FleetUnit | undefined = inspectedFleetId
-    ? fleetMap.get(inspectedFleetId)
+  const focusedAssignment: FleetAssignment | undefined = focusedFleetId
+    ? summary.assignments.find((a) => a.fleetId === focusedFleetId)
     : undefined
+
+  const getDynamicHeadroom = (a: FleetAssignment, u: FleetUnit) => {
+    if (u.status === "rest") return "Istirahat"
+    if (a.packages.length === 0) return "Kosong"
+    const rem = Number((u.maxWeightKg - a.totalWeightKg).toFixed(1))
+    if (rem < 0) return `+${Math.abs(rem)}kg`
+    if (a.totalWorkHours > u.maxWorkHours) return "Lembur"
+    if (a.capacityPct >= 85) return "Mepet"
+    return `Sisa ${rem >= 10 ? Math.round(rem) : rem}kg`
+  }
+
+  // Flatten all manifest packages for bottom TransGlobal History table
+  const manifestRows = useMemo(() => {
+    const rows: {
+      pkg: ManifestPackage
+      fleetId: string
+      fleetCode: string
+      courierName: string
+    }[] = []
+    summary.assignments.forEach((a) => {
+      const u = fleetMap.get(a.fleetId)
+      a.packages.forEach((pkg) => {
+        rows.push({
+          pkg,
+          fleetId: a.fleetId,
+          fleetCode: u?.code || "-",
+          courierName: u?.courierName || "-",
+        })
+      })
+    })
+    summary.unassigned.forEach((pkg) => {
+      rows.push({
+        pkg,
+        fleetId: "",
+        fleetCode: "Belum",
+        courierName: "-",
+      })
+    })
+    return rows
+  }, [summary, fleetMap])
+
+  const filteredManifest = useMemo(() => {
+    const q = manifestSearch.trim().toLowerCase()
+    return manifestRows.filter(({ pkg, fleetCode, courierName }) => {
+      if (manifestTab === "priority" && !pkg.isPriority) return false
+      if (manifestTab === "cod" && !pkg.isCod) return false
+      if (manifestTab === "large" && !pkg.isLarge) return false
+      if (q) {
+        const hay =
+          `${pkg.trackingNo} ${pkg.recipientName} ${pkg.address} ${pkg.zone} ${fleetCode} ${courierName}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [manifestRows, manifestTab, manifestSearch])
+
+  useEffect(() => {
+    setManifestPage(1)
+  }, [manifestTab, manifestSearch, scenario])
+
+  const PAGE_SIZE = 10
+  const totalPages = Math.max(1, Math.ceil(filteredManifest.length / PAGE_SIZE))
+  const safePage = Math.min(manifestPage, totalPages)
+  const paginatedManifest = filteredManifest.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE,
+  )
 
   const handleCsvChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -67,9 +174,7 @@ export default function DispatchPage({
     reader.onload = () => {
       const content = String(reader.result || "")
       const parsed = parseCsvManifest(content)
-      if (parsed.length > 0) {
-        onImportPackages(parsed)
-      }
+      if (parsed.length > 0) onImportPackages(parsed)
     }
     reader.readAsText(file)
     e.target.value = ""
@@ -82,10 +187,10 @@ export default function DispatchPage({
     const cod = Math.max(0, Number.parseInt(formCod, 10) || 0)
     const coordByZone =
       formZone === "Porsea"
-        ? { x: 775, y: 155, zone: "Porsea" as const }
+        ? { lat: 2.4442, lng: 99.1595, zone: "Porsea" as const }
         : formZone === "Balige"
-          ? { x: 235, y: 365, zone: "Balige" as const }
-          : { x: 515, y: 260, zone: "Laguboti" as const }
+          ? { lat: 2.3338, lng: 99.0638, zone: "Balige" as const }
+          : { lat: 2.3548, lng: 99.1275, zone: "Laguboti" as const }
 
     const newPkg: ManifestPackage = {
       id: `manual_${Date.now()}`,
@@ -115,88 +220,99 @@ export default function DispatchPage({
     setShowAddModal(false)
   }
 
-  const getDynamicLoadTag = (assignment: FleetAssignment, unit: FleetUnit) => {
-    if (assignment.packages.length === 0) return "Kosong"
-    const rem = Number((unit.maxWeightKg - assignment.totalWeightKg).toFixed(1))
-    if (rem < 0) return `+${Math.abs(rem)}kg`
-    if (assignment.totalWorkHours > unit.maxWorkHours) return "Lembur"
-    if (assignment.capacityPct >= 85) return "Mepet"
-    return `Sisa ${rem >= 10 ? Math.round(rem) : rem}kg`
-  }
+  const courierInitials = focusedUnit
+    ? focusedUnit.courierName
+        .split(" ")
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((p) => p[0]?.toUpperCase())
+        .join("")
+    : "KR"
 
   return (
     <>
-      {/* Clean Pre-Dispatch Control Bar */}
-      <section className="card">
-        <div className="dispatch-toolbar">
-          <div className="pill-group" role="tablist" aria-label="Pilih muatan manifest">
-            {(
-              [
-                ["15", "15 Paket · Laguboti–Balige"],
-                ["30", "30 Paket · Koridor Toba"],
-                ["50", "50 Paket · Hari Sibuk"],
-              ] as [PackageScenario, string][]
-            ).map(([id, label]) => (
+      {/* Top Action & Fleet Selector Bar */}
+      <section className="bento-topbar">
+        <div className="bento-fleet-tabs" role="tablist" aria-label="Pilih armada">
+          {fleet.map((u) => {
+            const a = summary.assignments.find((x) => x.fleetId === u.id)
+            const active = u.id === focusedFleetId
+            return (
               <button
-                key={id}
+                key={u.id}
                 type="button"
                 role="tab"
-                aria-selected={scenario === id}
-                className={`pill-tab ${scenario === id ? "active" : ""}`}
-                onClick={() => onChangeScenario(id)}
+                aria-selected={active}
+                className={`bento-fleet-pill ${active ? "active" : ""}`}
+                style={{ opacity: u.status === "rest" ? 0.5 : 1 }}
+                onClick={() => onInspectFleet(u.id)}
               >
-                {label}
+                <strong>{u.code}</strong>
+                <span>{u.courierName.split(" ")[0]}</span>
+                <small>{a?.packages.length ?? 0}</small>
               </button>
-            ))}
-          </div>
+            )
+          })}
+        </div>
 
-          <div className="dispatch-toolbar-actions">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".csv,.txt"
-              style={{ display: "none" }}
-              onChange={handleCsvChange}
-            />
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <AdminIcon name="upload" size={15} />
-              <span>Impor CSV</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setShowAddModal(true)}
-            >
-              <AdminIcon name="plus" size={15} />
-              <span>Tambah Paket</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={isAllocating}
-              onClick={onRunAllocation}
-            >
-              <AdminIcon name="refresh" size={15} />
-              <span>{isAllocating ? "Menyusun..." : "Susun Ulang"}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={summary.totalPackages === 0}
-              onClick={onDispatchAll}
-            >
-              <AdminIcon name="send" size={15} />
-              <span>Kirim Semua ke Kurir</span>
-            </button>
-          </div>
+        <div className="dispatch-toolbar-actions">
+          <select
+            className="bento-scenario-select"
+            aria-label="Pilih skenario manifest"
+            value={scenario}
+            onChange={(e) =>
+              onChangeScenario(e.target.value as PackageScenario)
+            }
+          >
+            <option value="15">15 Paket · Laguboti–Balige</option>
+            <option value="30">30 Paket · Koridor Toba</option>
+            <option value="50">50 Paket · Hari Sibuk</option>
+          </select>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,.txt"
+            style={{ display: "none" }}
+            onChange={handleCsvChange}
+          />
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <AdminIcon name="upload" size={15} />
+            <span>Impor CSV</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setShowAddModal(true)}
+          >
+            <AdminIcon name="plus" size={15} />
+            <span>Tambah Paket</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={isAllocating}
+            onClick={onRunAllocation}
+            title="Susun ulang alokasi dan rute"
+          >
+            <AdminIcon name="refresh" size={15} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={summary.totalPackages === 0}
+            onClick={onDispatchAll}
+          >
+            <AdminIcon name="send" size={15} />
+            <span>Kirim Semua</span>
+          </button>
         </div>
       </section>
 
-      {/* Unassigned Packages Warning Strip (only if capacity insufficient) */}
       {summary.unassigned.length > 0 && (
         <div className="notice-strip" role="alert">
           <div>
@@ -204,7 +320,7 @@ export default function DispatchPage({
               {summary.unassigned.length} paket belum kebagian armada
             </strong>{" "}
             <span style={{ color: "var(--muted)" }}>
-              — Aktifkan armada tambahan di menu Armada & Kurir atau pindahkan paket.
+              — Aktifkan armada tambahan di menu Armada & Kurir atau pindahkan paket di tabel bawah.
             </span>
           </div>
           <span className="tag tag-ink">
@@ -216,214 +332,400 @@ export default function DispatchPage({
         </div>
       )}
 
-      {/* Fleet Assignment Cards */}
-      <section className="assignment-grid" aria-label="Pembagian Muatan per Armada">
-        {summary.assignments.map((assignment) => {
-          const unit = fleetMap.get(assignment.fleetId)
-          if (!unit) return null
-          const isRest = unit.status === "rest"
-          const isDispatched = unit.status === "dispatched"
-          const loadTag = isRest
-            ? "Istirahat"
-            : getDynamicLoadTag(assignment, unit)
-
-          return (
-            <article
-              key={unit.id}
-              className={`assignment-card ${
-                !assignment.isWithinLimit ? "warning-edge" : ""
-              }`}
-              style={{ opacity: isRest ? 0.55 : 1 }}
-              onClick={() => onInspectFleet(unit.id)}
-            >
-              <div className="assignment-head">
-                <div className="assignment-courier">
-                  <span className="fleet-icon-box">
-                    <VehicleIcon kind={unit.vehicleKind} size={18} />
-                  </span>
+      {/* REFERENCE 2 EDITORIAL BENTO: Left (Vehicle Showcase + Dotted Route Timeline) | Right (Focused Route Map + Courier Card) */}
+      {focusedUnit && focusedAssignment && (
+        <section className="bento-main-grid">
+          {/* LEFT COLUMN */}
+          <div className="bento-col">
+            {/* 1. TransGlobal-Style Vehicle Showcase Card */}
+            <article className="card bento-vehicle-card">
+              <div className="bento-vehicle-info">
+                <div className="bento-vehicle-head">
                   <div>
-                    <strong>
-                      {unit.code} · {unit.courierName}
-                    </strong>
-                    <span>
-                      {unit.vehicleLabel} · {unit.plateNo}
-                    </span>
+                    <span className="bento-eyebrow">Rute Pengantaran Aktif</span>
+                    <h2>
+                      {focusedUnit.code} · {focusedUnit.vehicleLabel}
+                    </h2>
                   </div>
+                  <span className="tag tag-ink">
+                    {getDynamicHeadroom(focusedAssignment, focusedUnit)}
+                  </span>
                 </div>
-                <span className="tag tag-ink">{loadTag}</span>
-              </div>
 
-              <div className="assignment-metrics">
-                <div className="metric-row">
-                  <div className="metric-label">
+                <div className="bento-spec-grid">
+                  <div className="bento-spec-tile">
+                    <span>Nomor Polisi</span>
+                    <strong>{focusedUnit.plateNo}</strong>
+                  </div>
+                  <div className="bento-spec-tile">
+                    <span>Total Jarak</span>
+                    <strong>{focusedAssignment.totalDistanceKm} km</strong>
+                  </div>
+                  <div className="bento-spec-tile">
                     <span>Muatan</span>
                     <strong>
-                      {assignment.totalWeightKg} / {unit.maxWeightKg} kg (
-                      {assignment.capacityPct}%)
+                      {focusedAssignment.totalWeightKg} /{" "}
+                      {focusedUnit.maxWeightKg} kg
                     </strong>
                   </div>
-                  <div className="meter-track">
-                    <div
-                      className={`meter-fill ${
-                        assignment.capacityPct > 100
-                          ? "danger"
-                          : assignment.capacityPct >= 85
-                            ? "warn"
-                            : ""
-                      }`}
-                      style={{
-                        width: `${Math.min(100, assignment.capacityPct)}%`,
-                      }}
-                    />
+                  <div className="bento-spec-tile">
+                    <span>Estimasi BBM</span>
+                    <strong>
+                      Rp{" "}
+                      {focusedAssignment.estimatedFuelCostRp.toLocaleString(
+                        "id-ID",
+                      )}
+                    </strong>
                   </div>
-                </div>
-
-                <div className="metric-row">
-                  <div className="metric-label">
+                  <div className="bento-spec-tile">
                     <span>Durasi Shift</span>
                     <strong>
-                      {assignment.totalWorkHours.toFixed(1)} / {unit.maxWorkHours}{" "}
-                      jam
+                      {focusedAssignment.totalWorkHours.toFixed(1)} /{" "}
+                      {focusedUnit.maxWorkHours} jam
                     </strong>
+                  </div>
+                  <div className="bento-spec-tile">
+                    <span>Jumlah Titik</span>
+                    <strong>{focusedAssignment.packages.length} paket</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bento-vehicle-visual">
+                <div className="studio-vehicle-stage">
+                  <img
+                    src={VEHICLE_STUDIO_IMAGE[focusedUnit.vehicleKind]}
+                    alt={focusedUnit.vehicleLabel}
+                    className="studio-vehicle-img"
+                  />
+                </div>
+              </div>
+            </article>
+
+            {/* 2. TransGlobal-Style Dotted Route Timeline Card */}
+            <article className="card bento-timeline-card">
+              <div className="card-header">
+                <div>
+                  <h3 className="card-title">Urutan Rute Pengantaran</h3>
+                  <p className="card-subtitle">
+                    Berangkat dari {HUB_ORIGIN.name} ·{" "}
+                    {focusedAssignment.packages.length} pemberhentian
+                  </p>
+                </div>
+                <span className="tag">
+                  <span
+                    className={`status-dot ${
+                      focusedUnit.status === "dispatched"
+                        ? "ok"
+                        : focusedAssignment.isWithinLimit
+                          ? "ok"
+                          : "danger"
+                    }`}
+                  />
+                  {focusedUnit.status === "dispatched"
+                    ? "Terkirim ke HP"
+                    : focusedAssignment.isWithinLimit
+                      ? "Siap Jalan"
+                      : "Melebihi Batas"}
+                </span>
+              </div>
+
+              <div className="route-timeline">
+                {/* Hub Origin Node */}
+                <div className="timeline-stop origin">
+                  <span className="timeline-node origin" />
+                  <div className="timeline-main">
+                    <div className="timeline-label-col">
+                      <small>Titik Berangkat</small>
+                      <strong>{HUB_ORIGIN.name}</strong>
+                    </div>
+                    <span className="timeline-dots" />
+                    <span className="timeline-time">08:00 WIB</span>
+                  </div>
+                </div>
+
+                {focusedAssignment.packages.length === 0 ? (
+                  <p
+                    style={{
+                      fontSize: "12.5px",
+                      color: "var(--muted)",
+                      margin: "10px 0 4px 26px",
+                    }}
+                  >
+                    Belum ada paket yang dialokasikan untuk armada ini.
+                  </p>
+                ) : (
+                  focusedAssignment.packages.map((pkg, idx) => (
+                    <div key={pkg.id} className="timeline-stop">
+                      <span className="timeline-node">{idx + 1}</span>
+                      <div className="timeline-main">
+                        <div className="timeline-label-col">
+                          <small>
+                            {pkg.trackingNo} · {pkg.zone} · {pkg.weightKg} kg
+                            {pkg.isCod
+                              ? ` · COD Rp ${pkg.codAmount.toLocaleString("id-ID")}`
+                              : ""}
+                          </small>
+                          <strong>
+                            {pkg.recipientName} — {pkg.address.split(",")[0]}
+                          </strong>
+                        </div>
+                        <span className="timeline-dots" />
+                        <div className="timeline-right-group">
+                          <span className="timeline-time">
+                            {computeEtaString(idx)}
+                          </span>
+                          <select
+                            className="timeline-move-select"
+                            aria-label={`Pindahkan ${pkg.trackingNo}`}
+                            value={focusedUnit.id}
+                            onChange={(e) =>
+                              onMovePackage(pkg.id, e.target.value)
+                            }
+                          >
+                            {activeFleetUnits.map((target) => (
+                              <option key={target.id} value={target.id}>
+                                {target.code}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </article>
+          </div>
+
+          {/* RIGHT COLUMN */}
+          <div className="bento-col">
+            {/* 1. Focused Single-Courier Route Map */}
+            <article className="card" style={{ padding: "16px" }}>
+              <div className="card-header" style={{ marginBottom: "10px" }}>
+                <div>
+                  <h3 className="card-title">Peta Rute · {focusedUnit.code}</h3>
+                  <p className="card-subtitle">
+                    {focusedAssignment.totalDistanceKm} km ·{" "}
+                    {focusedAssignment.estimatedFuelLiters} L BBM
+                  </p>
+                </div>
+              </div>
+
+              <TobaMap
+                theme={theme}
+                fleet={fleet}
+                assignments={[focusedAssignment]}
+                selectedFleetId={focusedUnit.id}
+                height={325}
+                showLegend={false}
+                showStyleSwitcher={true}
+                forceShowNumbers={true}
+              />
+            </article>
+
+            {/* 2. TransGlobal-Style Courier Contact & Dispatch Card */}
+            <article className="card bento-courier-card">
+              <div className="bento-courier-top">
+                <span className="account-avatar-lg" style={{ width: "44px", height: "44px", fontSize: "14px" }}>
+                  {courierInitials}
+                </span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <span className="bento-eyebrow">Kurir Bertugas</span>
+                  <strong className="bento-courier-name">
+                    {focusedUnit.courierName}
+                  </strong>
+                  <span className="bento-courier-phone">
+                    {focusedUnit.phone}
+                  </span>
+                </div>
+                <a
+                  className="btn btn-secondary btn-sm"
+                  href={`https://api.whatsapp.com/send?phone=62${focusedUnit.phone.replace(/^0/, "")}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Hubungi kurir via WhatsApp"
+                >
+                  <AdminIcon name="send" size={13} />
+                </a>
+              </div>
+
+              <div className="bento-courier-meters">
+                <div className="metric-row">
+                  <div className="metric-label">
+                    <span>Beban Muatan</span>
+                    <strong>{focusedAssignment.capacityPct}%</strong>
                   </div>
                   <div className="meter-track">
                     <div
                       className={`meter-fill ${
-                        assignment.hoursPct > 100
+                        focusedAssignment.capacityPct > 100
                           ? "danger"
-                          : assignment.hoursPct >= 90
+                          : focusedAssignment.capacityPct >= 85
                             ? "warn"
                             : ""
                       }`}
                       style={{
-                        width: `${Math.min(100, assignment.hoursPct)}%`,
+                        width: `${Math.min(100, focusedAssignment.capacityPct)}%`,
                       }}
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="assignment-foot">
-                <span>
-                  <strong>{assignment.packages.length}</strong> paket ·{" "}
-                  {assignment.totalDistanceKm} km
-                </span>
-                <span>
-                  {isDispatched ? (
-                    <span className="tag">
-                      <span className="status-dot ok" />
-                      Terkirim
-                    </span>
-                  ) : (
-                    <strong>
-                      Rp {assignment.estimatedFuelCostRp.toLocaleString("id-ID")}
-                    </strong>
-                  )}
-                </span>
-              </div>
-            </article>
-          )
-        })}
-      </section>
-
-      {/* Slide-over Fleet Stop Sequence & Manual Reassign Drawer */}
-      {inspectedAssignment && inspectedUnit && (
-        <DetailPanel
-          title={`${inspectedUnit.code} · ${inspectedUnit.courierName}`}
-          subtitle={`${inspectedUnit.vehicleLabel} (maks ${inspectedUnit.maxWeightKg} kg) · ${inspectedAssignment.packages.length} titik · ${inspectedAssignment.totalDistanceKm} km`}
-          onClose={() => onInspectFleet(null)}
-          footer={
-            <>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => onInspectFleet(null)}
-              >
-                Tutup
-              </button>
               <button
                 type="button"
                 className="btn btn-primary"
+                style={{ width: "100%", height: "42px" }}
                 disabled={
-                  inspectedAssignment.packages.length === 0 ||
-                  inspectedUnit.status === "rest"
+                  focusedAssignment.packages.length === 0 ||
+                  focusedUnit.status === "rest"
                 }
-                onClick={() => onDispatchFleet(inspectedUnit.id)}
+                onClick={() => onDispatchFleet(focusedUnit.id)}
               >
-                <AdminIcon name="send" size={14} />
+                <AdminIcon name="send" size={15} />
                 <span>
-                  {inspectedUnit.status === "dispatched"
-                    ? "Kirim Pembaruan ke HP"
+                  {focusedUnit.status === "dispatched"
+                    ? "Kirim Pembaruan ke HP Kurir"
                     : "Kirim Tugas ke HP Kurir"}
                 </span>
               </button>
-            </>
-          }
-        >
-          <div className="card" style={{ padding: "13px 14px", boxShadow: "none" }}>
-            <div className="metric-label">
-              <span>Estimasi BBM & Jarak</span>
-              <strong>
-                {inspectedAssignment.estimatedFuelLiters} L · Rp{" "}
-                {inspectedAssignment.estimatedFuelCostRp.toLocaleString("id-ID")}
-              </strong>
-            </div>
-            <div className="metric-label" style={{ marginTop: "6px" }}>
-              <span>Total Muatan & Shift</span>
-              <strong>
-                {inspectedAssignment.totalWeightKg} kg ·{" "}
-                {inspectedAssignment.totalWorkHours.toFixed(1)} jam
-              </strong>
+            </article>
+          </div>
+        </section>
+      )}
+
+      {/* BOTTOM FULL-WIDTH MANIFEST TABLE (Reference 2 "History" style, max 10 rows) */}
+      <section className="card" style={{ padding: "16px 18px 10px" }}>
+        <div className="cmd-table-head-bar">
+          <div style={{ display: "flex", alignItems: "center", gap: "16px", flexWrap: "wrap" }}>
+            <h2 className="card-title">Manifest Paket</h2>
+            <div className="bento-inline-tabs" role="tablist">
+              {(
+                [
+                  ["all", "Semua"],
+                  ["priority", "Prioritas"],
+                  ["cod", "COD"],
+                  ["large", "Barang Besar"],
+                ] as ["all" | "priority" | "cod" | "large", string][]
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={manifestTab === id}
+                  className={manifestTab === id ? "active" : ""}
+                  onClick={() => setManifestTab(id)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {inspectedAssignment.packages.length === 0 ? (
-            <p style={{ fontSize: "13px", color: "var(--muted)", margin: 0 }}>
-              Belum ada paket yang dialokasikan ke armada ini.
-            </p>
-          ) : (
-            inspectedAssignment.packages.map((pkg, idx) => (
-              <div key={pkg.id} className="stop-row">
-                <span className="stop-num">{idx + 1}</span>
-                <div className="stop-info">
-                  <strong>
-                    {pkg.recipientName} · {pkg.trackingNo}
-                  </strong>
-                  <p>{pkg.address}</p>
-                  <div className="stop-meta">
-                    <span className="tag tag-ink">{pkg.weightKg} kg</span>
-                    <span className="tag">{pkg.zone}</span>
-                    {pkg.isLarge && <span className="tag">Barang besar</span>}
-                    {pkg.isCod && (
-                      <span className="tag">
-                        COD Rp {pkg.codAmount.toLocaleString("id-ID")}
+          <div className="search-input-box" style={{ height: "35px", minWidth: "220px" }}>
+            <AdminIcon name="search" size={14} />
+            <input
+              type="text"
+              value={manifestSearch}
+              onChange={(e) => setManifestSearch(e.target.value)}
+              placeholder="Cari resi, alamat, atau kurir..."
+            />
+          </div>
+        </div>
+
+        <div className="clean-table-wrap">
+          <table className="clean-table">
+            <thead>
+              <tr>
+                <th>No. Resi</th>
+                <th>Penerima & Alamat</th>
+                <th>Berat</th>
+                <th>Wilayah</th>
+                <th>Armada</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paginatedManifest.map(({ pkg, fleetId, courierName }) => {
+                const assignedUnit = fleetId ? fleetMap.get(fleetId) : undefined
+                return (
+                  <tr key={pkg.id}>
+                    <td>
+                      <strong>{pkg.trackingNo}</strong>
+                    </td>
+                    <td>
+                      <strong style={{ display: "block" }}>
+                        {pkg.recipientName}
+                      </strong>
+                      <span style={{ fontSize: "11px", color: "var(--muted)" }}>
+                        {pkg.address}
                       </span>
-                    )}
-                  </div>
-                </div>
-                <select
-                  aria-label={`Pindahkan paket ${pkg.trackingNo}`}
-                  value={inspectedUnit.id}
-                  onChange={(e) => onMovePackage(pkg.id, e.target.value)}
-                  style={{
-                    fontSize: "11px",
-                    padding: "5px 7px",
-                    borderRadius: "9px",
-                    border: "1px solid var(--border)",
-                    background: "var(--surface)",
-                  }}
-                >
-                  {activeFleetUnits.map((target) => (
-                    <option key={target.id} value={target.id}>
-                      {target.code}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))
-          )}
-        </DetailPanel>
-      )}
+                    </td>
+                    <td>
+                      <strong>{pkg.weightKg} kg</strong>
+                      {pkg.isLarge && (
+                        <div style={{ fontSize: "10.5px", color: "var(--muted)" }}>
+                          Barang besar
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <span className="tag">{pkg.zone}</span>
+                    </td>
+                    <td>
+                      <select
+                        className="timeline-move-select"
+                        aria-label={`Ubah armada paket ${pkg.trackingNo}`}
+                        value={fleetId}
+                        onChange={(e) =>
+                          e.target.value &&
+                          onMovePackage(pkg.id, e.target.value)
+                        }
+                      >
+                        {!fleetId && <option value="">Belum dibagi</option>}
+                        {activeFleetUnits.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.code} · {u.courierName.split(" ")[0]}
+                          </option>
+                        ))}
+                      </select>
+                      <div style={{ fontSize: "10.5px", color: "var(--muted)", marginTop: "2px" }}>
+                        {courierName}
+                      </div>
+                    </td>
+                    <td>
+                      <span className="tag">
+                        <span
+                          className={`status-dot ${
+                            !assignedUnit
+                              ? "danger"
+                              : assignedUnit.status === "dispatched"
+                                ? "ok"
+                                : "muted"
+                          }`}
+                        />
+                        {!assignedUnit
+                          ? "Tertunda"
+                          : assignedUnit.status === "dispatched"
+                            ? "Di Jalan"
+                            : "Terjadwal"}
+                      </span>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <TablePagination
+          currentPage={safePage}
+          totalItems={filteredManifest.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={setManifestPage}
+        />
+      </section>
 
       {/* Clean Add Single Package Modal */}
       {showAddModal && (
@@ -516,7 +818,10 @@ export default function DispatchPage({
                   />
                 </div>
               </div>
-              <div className="drawer-foot" style={{ padding: "12px 0 0", borderTop: 0 }}>
+              <div
+                className="drawer-foot"
+                style={{ padding: "12px 0 0", borderTop: 0 }}
+              >
                 <button
                   type="button"
                   className="btn btn-secondary"

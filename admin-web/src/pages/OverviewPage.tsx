@@ -1,215 +1,682 @@
+import { useEffect, useMemo, useState } from "react"
 import { AdminIcon, VehicleIcon } from "../components/Icons"
-import TobaMap from "../components/TobaMap"
+import TablePagination from "../components/TablePagination"
+import TobaMap, {
+  getFleetRouteColor,
+  type MapTileStyle,
+} from "../components/TobaMap"
 import type {
   AdminPage,
   DispatchSummary,
   FleetUnit,
   ManifestPackage,
+  PackageScenario,
+  ThemeMode,
 } from "../types/logistics"
 
 interface OverviewPageProps {
+  theme: ThemeMode
+  scenario: PackageScenario
+  onChangeScenario: (s: PackageScenario) => void
   fleet: FleetUnit[]
   summary: DispatchSummary
   selectedFleetId: string | null
   onSelectFleet: (fleetId: string | null) => void
   onOpenFleetDetail: (fleetId: string) => void
+  onDispatchFleet: (fleetId: string) => void
   onNavigate: (page: AdminPage) => void
 }
 
+function MiniSparkline({
+  points,
+  stroke = "var(--ink)",
+}: {
+  points: number[]
+  stroke?: string
+}) {
+  const max = Math.max(...points, 1)
+  const min = Math.min(...points, 0)
+  const range = Math.max(1, max - min)
+  const coords = points
+    .map((val, idx) => {
+      const x = (idx / Math.max(1, points.length - 1)) * 120
+      const y = 26 - ((val - min) / range) * 20
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(" ")
+
+  return (
+    <svg
+      className="spark-svg"
+      viewBox="0 0 120 30"
+      fill="none"
+      aria-hidden="true"
+    >
+      <polyline
+        points={coords}
+        stroke={stroke}
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity="0.72"
+      />
+    </svg>
+  )
+}
+
 export default function OverviewPage({
+  theme,
+  scenario,
+  onChangeScenario,
   fleet,
   summary,
   selectedFleetId,
   onSelectFleet,
   onOpenFleetDetail,
-  onNavigate,
+  onDispatchFleet,
 }: OverviewPageProps) {
+  const [zoneFilter, setZoneFilter] = useState<
+    "all" | "Laguboti" | "Balige" | "Porsea"
+  >("all")
+  const [tileStyle, setTileStyle] = useState<MapTileStyle>("minimal")
+  const [tableSearch, setTableSearch] = useState("")
+  const [tableFilter, setTableFilter] = useState<"all" | "priority" | "cod">(
+    "all",
+  )
+  const [statsTab, setStatsTab] = useState<"capacity" | "shift">("capacity")
+  const [page, setPage] = useState(1)
+
+  const fleetMap = useMemo(
+    () => new Map(fleet.map((f) => [f.id, f])),
+    [fleet],
+  )
+  const assignmentMap = useMemo(
+    () => new Map(summary.assignments.map((a) => [a.fleetId, a])),
+    [summary.assignments],
+  )
+  const activeAssignments = summary.assignments.filter(
+    (a) => a.packages.length > 0,
+  )
+
+  const selectedUnit = selectedFleetId ? fleetMap.get(selectedFleetId) : null
+  const selectedAssignment = selectedFleetId
+    ? assignmentMap.get(selectedFleetId)
+    : null
+
+  // Flatten assigned packages for bottom priority/exception table
+  const allRows = useMemo(() => {
+    const rows: {
+      pkg: ManifestPackage
+      unit: FleetUnit | undefined
+      stopOrder: number
+    }[] = []
+    summary.assignments.forEach((a) => {
+      const unit = fleetMap.get(a.fleetId)
+      a.packages.forEach((pkg, idx) => {
+        rows.push({ pkg, unit, stopOrder: idx + 1 })
+      })
+    })
+    summary.unassigned.forEach((pkg) => {
+      rows.push({ pkg, unit: undefined, stopOrder: 0 })
+    })
+    return rows
+  }, [summary, fleetMap])
+
+  const filteredRows = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase()
+    return allRows.filter(({ pkg, unit }) => {
+      if (zoneFilter !== "all" && pkg.zone !== zoneFilter) return false
+      if (selectedFleetId && unit?.id !== selectedFleetId) return false
+      if (tableFilter === "priority" && !pkg.isPriority) return false
+      if (tableFilter === "cod" && !pkg.isCod) return false
+      if (q) {
+        const hay =
+          `${pkg.recipientName} ${pkg.trackingNo} ${pkg.address} ${pkg.zone} ${unit?.courierName || ""}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [allRows, zoneFilter, selectedFleetId, tableFilter, tableSearch])
+
+  useEffect(() => {
+    setPage(1)
+  }, [tableSearch, tableFilter, zoneFilter, selectedFleetId, scenario])
+
+  const PAGE_SIZE = 10
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const paginatedRows = filteredRows.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE,
+  )
+
+  // Fleet stats for sparklines & right panel
   const activeUnits = fleet.filter((f) => f.status !== "rest")
-  const dispatchedUnits = fleet.filter((f) => f.status === "dispatched")
-  const assignmentMap = new Map(summary.assignments.map((a) => [a.fleetId, a]))
+  const totalCapKg = activeUnits.reduce((s, f) => s + f.maxWeightKg, 0)
+  const avgUtilPct =
+    totalCapKg > 0 ? Math.round((summary.totalWeightKg / totalCapKg) * 100) : 0
+
+  const statCounts = useMemo(() => {
+    let safe = 0
+    let tight = 0
+    let alert = 0
+    activeAssignments.forEach((a) => {
+      const pct = statsTab === "capacity" ? a.capacityPct : a.hoursPct
+      if (pct > 100 || !a.isWithinLimit) alert++
+      else if (pct >= 80) tight++
+      else safe++
+    })
+    return { safe, tight, alert, total: Math.max(1, safe + tight + alert) }
+  }, [activeAssignments, statsTab])
 
   const handleInspectPackage = (
     _pkg: ManifestPackage,
     unit: FleetUnit | undefined,
   ) => {
-    if (unit) onOpenFleetDetail(unit.id)
+    if (unit) onSelectFleet(unit.id)
   }
 
   return (
     <>
-      {/* 4 Clean KPI Cards */}
-      <section className="kpi-grid" aria-label="Ringkasan Metrik Depot">
-        <div className="kpi-card">
-          <div className="kpi-top">
-            <span>Paket Hari Ini</span>
-            <AdminIcon name="file" size={16} />
-          </div>
-          <div className="kpi-value">{summary.totalPackages}</div>
-          <div className="kpi-meta">
-            <span>Total muatan {summary.totalWeightKg} kg</span>
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-top">
-            <span>Armada Aktif</span>
-            <AdminIcon name="truck" size={16} />
-          </div>
-          <div className="kpi-value">
-            {activeUnits.length} / {fleet.length}
-          </div>
-          <div className="kpi-meta">
-            <span className="status-dot ok" />
-            <span>{dispatchedUnits.length} unit sudah berangkat</span>
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-top">
-            <span>Kepatuhan Batas</span>
-            <AdminIcon name="clock" size={16} />
-          </div>
-          <div className="kpi-value">{summary.compliancePct}%</div>
-          <div className="kpi-meta">
-            <span
-              className={`status-dot ${summary.allCompliant ? "ok" : "danger"}`}
-            />
-            <span>
-              {summary.allCompliant
-                ? "Muatan & batas 8 jam aman"
-                : `${summary.unassigned.length} paket perlu armada`}
-            </span>
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-top">
-            <span>Estimasi BBM</span>
-            <AdminIcon name="route" size={16} />
-          </div>
-          <div className="kpi-value">
-            Rp {summary.totalFuelCostRp.toLocaleString("id-ID")}
-          </div>
-          <div className="kpi-meta">
-            <span>
-              {summary.totalDistanceKm} km · {summary.totalFuelLiters} L
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* Main 2-Column Workspace: Map + Live Fleet Status */}
-      <section className="overview-grid">
-        <div className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">Peta Koridor Porsea – Laguboti – Balige</h2>
-              <p className="card-subtitle">
-                Klik kode armada di bawah peta untuk menyorot jalur dan urutan pemberhentian.
-              </p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => onNavigate("dispatch")}
-            >
-              <span>Kelola Alokasi</span>
-              <AdminIcon name="chevron" size={14} />
-            </button>
-          </div>
-
+      {/* REFERENCE 1 HERO: Full-Width Real Interactive Map + Floating Overlays + Sparkline Strip */}
+      <section className="cmd-hero-stage">
+        <div className="cmd-map-frame">
           <TobaMap
+            theme={theme}
             fleet={fleet}
             assignments={summary.assignments}
             selectedFleetId={selectedFleetId}
             onSelectFleet={onSelectFleet}
             onInspectPackage={handleInspectPackage}
+            tileStyle={tileStyle}
+            onChangeTileStyle={setTileStyle}
+            height={445}
+            showLegend={false}
+            showStyleSwitcher={false}
+            zoneFilter={zoneFilter}
+          />
+
+          {/* Floating Top-Left Glass Title */}
+          <div className="cmd-float-title">
+            <strong>Pantauan Koridor</strong>
+            <span>Porsea · Laguboti · Balige</span>
+          </div>
+
+          {/* Floating Top-Right Filter Pills */}
+          <div className="cmd-float-filters">
+            <select
+              className="cmd-float-select"
+              aria-label="Skenario paket"
+              value={scenario}
+              onChange={(e) =>
+                onChangeScenario(e.target.value as PackageScenario)
+              }
+            >
+              <option value="15">15 Paket · Harian</option>
+              <option value="30">30 Paket · Koridor</option>
+              <option value="50">50 Paket · Puncak</option>
+            </select>
+
+            <select
+              className="cmd-float-select"
+              aria-label="Filter wilayah"
+              value={zoneFilter}
+              onChange={(e) =>
+                setZoneFilter(
+                  e.target.value as "all" | "Laguboti" | "Balige" | "Porsea",
+                )
+              }
+            >
+              <option value="all">Semua Wilayah</option>
+              <option value="Laguboti">Laguboti</option>
+              <option value="Balige">Balige</option>
+              <option value="Porsea">Porsea</option>
+            </select>
+
+            <div className="cmd-float-pills" role="group" aria-label="Gaya peta">
+              {(
+                [
+                  ["minimal", "Minimalis"],
+                  ["osm", "Standar"],
+                  ["satellite", "Satelit"],
+                ] as [MapTileStyle, string][]
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={tileStyle === id ? "active" : ""}
+                  onClick={() => setTileStyle(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Floating Glass Inspector Card (Reference 1 style when a fleet is focused) */}
+          {selectedUnit && selectedAssignment && (
+            <div className="cmd-float-inspector" role="region" aria-label="Detail armada terpilih">
+              <div className="cmd-inspector-top">
+                <span className="cmd-inspector-status">
+                  <span
+                    className={`status-dot ${
+                      selectedAssignment.isWithinLimit ? "ok" : "danger"
+                    }`}
+                  />
+                  <span>
+                    {selectedUnit.status === "dispatched"
+                      ? "Di Lapangan"
+                      : selectedAssignment.isWithinLimit
+                        ? "Siap Jalan"
+                        : "Melebihi Batas"}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="cmd-inspector-close"
+                  aria-label="Tutup kartu"
+                  onClick={() => onSelectFleet(null)}
+                >
+                  <AdminIcon name="close" size={13} />
+                </button>
+              </div>
+
+              <div className="cmd-inspector-main">
+                <div>
+                  <h3>
+                    {selectedUnit.code} · {selectedUnit.courierName}
+                  </h3>
+                  <p>
+                    {selectedUnit.vehicleLabel} · {selectedUnit.plateNo}
+                  </p>
+                </div>
+                <div className="cmd-inspector-metric">
+                  <strong>{selectedAssignment.capacityPct}%</strong>
+                  <span>Kapasitas</span>
+                </div>
+              </div>
+
+              <div className="cmd-inspector-foot">
+                <div className="cmd-inspector-sub">
+                  <span>
+                    {selectedAssignment.packages.length} titik ·{" "}
+                    {selectedAssignment.totalDistanceKm} km
+                  </span>
+                  <strong>
+                    Rp{" "}
+                    {selectedAssignment.estimatedFuelCostRp.toLocaleString(
+                      "id-ID",
+                    )}
+                  </strong>
+                </div>
+                <div style={{ display: "flex", gap: "6px" }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onOpenFleetDetail(selectedUnit.id)}
+                  >
+                    Detail
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => onDispatchFleet(selectedUnit.id)}
+                  >
+                    Kirim
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Floating Bottom-Left Route Filter Chips */}
+          <div className="cmd-float-routes">
+            <button
+              type="button"
+              className={`cmd-route-chip ${selectedFleetId === null ? "active" : ""}`}
+              onClick={() => onSelectFleet(null)}
+            >
+              Semua ({summary.totalPackages})
+            </button>
+            {activeAssignments.map((a) => {
+              const unit = fleetMap.get(a.fleetId)
+              if (!unit) return null
+              return (
+                <button
+                  key={unit.id}
+                  type="button"
+                  className={`cmd-route-chip ${
+                    selectedFleetId === unit.id ? "active" : ""
+                  }`}
+                  onClick={() =>
+                    onSelectFleet(selectedFleetId === unit.id ? null : unit.id)
+                  }
+                >
+                  <span
+                    className="map-color-dot"
+                    style={{ background: getFleetRouteColor(unit, theme) }}
+                  />
+                  <span>
+                    {unit.code} · {unit.courierName.split(" ")[0]} ({a.packages.length})
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Seamless Sparkline Metric Strip Attached Under Map (Reference 1) */}
+        <div className="cmd-spark-strip" aria-label="Metrik Operasional Harian">
+          <div className="cmd-spark-cell">
+            <div className="cmd-spark-top">
+              <AdminIcon name="file" size={14} />
+              <MiniSparkline points={[10, 14, 12, 18, 15, summary.totalPackages]} />
+            </div>
+            <div className="cmd-spark-bottom">
+              <strong>{summary.totalPackages}</strong>
+              <span>Total Paket</span>
+            </div>
+          </div>
+
+          <div className="cmd-spark-cell">
+            <div className="cmd-spark-top">
+              <AdminIcon name="truck" size={14} />
+              <MiniSparkline
+                points={[28, 36, 31, 44, 39, summary.totalWeightKg]}
+              />
+            </div>
+            <div className="cmd-spark-bottom">
+              <strong>
+                {summary.totalWeightKg}
+                <small> kg</small>
+              </strong>
+              <span>Total Muatan</span>
+            </div>
+          </div>
+
+          <div className="cmd-spark-cell">
+            <div className="cmd-spark-top">
+              <AdminIcon name="sliders" size={14} />
+              <MiniSparkline points={[45, 58, 52, 69, 64, avgUtilPct]} />
+            </div>
+            <div className="cmd-spark-bottom">
+              <strong>
+                {avgUtilPct}
+                <small>%</small>
+              </strong>
+              <span>Utilisasi Armada</span>
+            </div>
+          </div>
+
+          <div className="cmd-spark-cell">
+            <div className="cmd-spark-top">
+              <AdminIcon name="clock" size={14} />
+              <MiniSparkline
+                points={[96, 98, 100, 97, 100, summary.compliancePct]}
+                stroke="var(--success)"
+              />
+            </div>
+            <div className="cmd-spark-bottom">
+              <strong>
+                {summary.compliancePct}
+                <small>%</small>
+              </strong>
+              <span>Kepatuhan 8 Jam</span>
+            </div>
+          </div>
+
+          <div className="cmd-spark-cell">
+            <div className="cmd-spark-top">
+              <AdminIcon name="route" size={14} />
+              <MiniSparkline
+                points={[42, 48, 39, 52, 46, summary.totalDistanceKm]}
+              />
+            </div>
+            <div className="cmd-spark-bottom">
+              <strong>
+                Rp {(summary.totalFuelCostRp / 1000).toFixed(1)}
+                <small>rb</small>
+              </strong>
+              <span>Estimasi BBM ({summary.totalDistanceKm} km)</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Bottom Split Panel: Delivery Table (Left) + Fleet Compliance Stats (Right) */}
+      <section className="cmd-bottom-split">
+        <div className="card" style={{ padding: "16px 18px 10px" }}>
+          <div className="cmd-table-head-bar">
+            <h2 className="card-title">Daftar Pengiriman Hari Ini</h2>
+            <div className="cmd-table-tools">
+              <div className="search-input-box" style={{ height: "35px", minWidth: "210px" }}>
+                <AdminIcon name="search" size={14} />
+                <input
+                  type="text"
+                  value={tableSearch}
+                  onChange={(e) => setTableSearch(e.target.value)}
+                  placeholder="Cari penerima atau resi..."
+                />
+              </div>
+              <div className="pill-group">
+                {(
+                  [
+                    ["all", "Semua"],
+                    ["priority", "Prioritas"],
+                    ["cod", "COD"],
+                  ] as ["all" | "priority" | "cod", string][]
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`pill-tab ${tableFilter === id ? "active" : ""}`}
+                    style={{ padding: "4px 10px", fontSize: "11.5px" }}
+                    onClick={() => setTableFilter(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="clean-table-wrap">
+            <table className="clean-table">
+              <thead>
+                <tr>
+                  <th>Penerima & Resi</th>
+                  <th>Wilayah</th>
+                  <th>Berat</th>
+                  <th>Armada</th>
+                  <th>Keterangan</th>
+                  <th style={{ textAlign: "right" }}>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedRows.map(({ pkg, unit, stopOrder }) => (
+                  <tr
+                    key={pkg.id}
+                    style={{ cursor: unit ? "pointer" : "default" }}
+                    onClick={() => unit && onSelectFleet(unit.id)}
+                  >
+                    <td>
+                      <strong style={{ display: "block" }}>
+                        {pkg.recipientName}
+                      </strong>
+                      <span style={{ fontSize: "11px", color: "var(--muted)" }}>
+                        {pkg.trackingNo} · {pkg.address}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="tag">{pkg.zone}</span>
+                    </td>
+                    <td>
+                      <strong>{pkg.weightKg} kg</strong>
+                    </td>
+                    <td>
+                      {unit ? (
+                        <span className="tag tag-ink">
+                          <span
+                            className="map-color-dot"
+                            style={{
+                              background: getFleetRouteColor(unit, theme),
+                            }}
+                          />
+                          {unit.code} · #{stopOrder}
+                        </span>
+                      ) : (
+                        <span className="tag">Belum dibagi</span>
+                      )}
+                    </td>
+                    <td>
+                      {pkg.isCod ? (
+                        <span className="tag">
+                          COD Rp {pkg.codAmount.toLocaleString("id-ID")}
+                        </span>
+                      ) : pkg.isPriority ? (
+                        <span className="tag tag-ink">Prioritas</span>
+                      ) : (
+                        <span style={{ fontSize: "11.5px", color: "var(--muted)" }}>
+                          Reguler
+                        </span>
+                      )}
+                    </td>
+                    <td
+                      style={{ textAlign: "right" }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {unit && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => onOpenFleetDetail(unit.id)}
+                        >
+                          Rute
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <TablePagination
+            currentPage={safePage}
+            totalItems={filteredRows.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
           />
         </div>
 
+        {/* Right: Fleet Stats Card (Reference 1 "Exception Stats" style) */}
         <div className="card">
           <div className="card-header">
-            <div>
-              <h2 className="card-title">Status Armada Depot</h2>
-              <p className="card-subtitle">
-                Beban muatan & durasi kerja per kurir hari ini
-              </p>
+            <h2 className="card-title">Statistik Armada</h2>
+            <div className="pill-group">
+              <button
+                type="button"
+                className={`pill-tab ${statsTab === "capacity" ? "active" : ""}`}
+                style={{ padding: "4px 10px", fontSize: "11px" }}
+                onClick={() => setStatsTab("capacity")}
+              >
+                Muatan
+              </button>
+              <button
+                type="button"
+                className={`pill-tab ${statsTab === "shift" ? "active" : ""}`}
+                style={{ padding: "4px 10px", fontSize: "11px" }}
+                onClick={() => setStatsTab("shift")}
+              >
+                Shift
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => onNavigate("fleet")}
-            >
-              Atur
-            </button>
           </div>
 
-          <div className="fleet-compact-list">
+          <div className="cmd-stat-trio">
+            <div className="cmd-stat-item">
+              <span className="status-dot ok" />
+              <strong>{statCounts.safe}</strong>
+              <span>Aman</span>
+            </div>
+            <div className="cmd-stat-item">
+              <span className="status-dot warn" />
+              <strong>{statCounts.tight}</strong>
+              <span>Mepet</span>
+            </div>
+            <div className="cmd-stat-item">
+              <span className="status-dot danger" />
+              <strong>{statCounts.alert}</strong>
+              <span>Melebihi</span>
+            </div>
+          </div>
+
+          <div className="cmd-segment-bar" aria-hidden="true">
+            <div
+              style={{
+                width: `${(statCounts.safe / statCounts.total) * 100}%`,
+                background: "var(--success)",
+              }}
+            />
+            <div
+              style={{
+                width: `${(statCounts.tight / statCounts.total) * 100}%`,
+                background: "var(--warning)",
+              }}
+            />
+            <div
+              style={{
+                width: `${(statCounts.alert / statCounts.total) * 100}%`,
+                background: "var(--danger)",
+              }}
+            />
+          </div>
+
+          <div className="fleet-compact-list" style={{ marginTop: "14px" }}>
             {fleet.map((unit) => {
-              const assignment = assignmentMap.get(unit.id)
-              const pkgCount = assignment?.packages.length ?? 0
-              const loadPct = assignment?.capacityPct ?? 0
-              const hours = assignment?.totalWorkHours ?? 0
-              const statusLabel =
-                unit.status === "rest"
-                  ? "Istirahat"
-                  : unit.status === "dispatched"
-                    ? "Di Lapangan"
-                    : pkgCount > 0
-                      ? "Siap Jalan"
-                      : "Menunggu"
-              const dotClass =
-                unit.status === "rest"
-                  ? "muted"
-                  : assignment && !assignment.isWithinLimit
-                    ? "danger"
-                    : unit.status === "dispatched"
-                      ? "ok"
-                      : "ok"
+              const a = assignmentMap.get(unit.id)
+              const pct =
+                statsTab === "capacity"
+                  ? (a?.capacityPct ?? 0)
+                  : (a?.hoursPct ?? 0)
+              const isSelected = selectedFleetId === unit.id
 
               return (
                 <div
                   key={unit.id}
-                  className="fleet-compact-row"
-                  onClick={() => onOpenFleetDetail(unit.id)}
+                  className={`fleet-compact-row ${isSelected ? "selected-row" : ""}`}
+                  style={{ opacity: unit.status === "rest" ? 0.5 : 1 }}
+                  onClick={() =>
+                    onSelectFleet(isSelected ? null : unit.id)
+                  }
                 >
                   <div className="fleet-compact-top">
                     <div className="assignment-courier">
-                      <span className="fleet-icon-box">
-                        <VehicleIcon kind={unit.vehicleKind} size={17} />
+                      <span className="fleet-icon-box" style={{ width: "32px", height: "32px" }}>
+                        <VehicleIcon kind={unit.vehicleKind} size={15} />
                       </span>
                       <div>
                         <strong>
-                          {unit.code} · {unit.courierName}
+                          {unit.code} · {unit.courierName.split(" ")[0]}
                         </strong>
                         <span>
-                          {unit.vehicleLabel} · {pkgCount} paket
+                          {unit.vehicleLabel} · {a?.packages.length ?? 0} titik
                         </span>
                       </div>
                     </div>
-                    <span className="tag">
-                      <span className={`status-dot ${dotClass}`} />
-                      {statusLabel}
-                    </span>
+                    <strong style={{ fontSize: "12px" }}>
+                      {statsTab === "capacity"
+                        ? `${a?.totalWeightKg ?? 0}/${unit.maxWeightKg} kg`
+                        : `${(a?.totalWorkHours ?? 0).toFixed(1)}/${unit.maxWorkHours} j`}
+                    </strong>
                   </div>
-
-                  <div className="metric-row">
-                    <div className="metric-label">
-                      <span>
-                        {assignment?.totalWeightKg ?? 0} / {unit.maxWeightKg} kg
-                      </span>
-                      <strong>
-                        {hours.toFixed(1)} / {unit.maxWorkHours} jam
-                      </strong>
-                    </div>
-                    <div className="meter-track">
-                      <div
-                        className={`meter-fill ${
-                          loadPct > 100 ? "danger" : loadPct >= 85 ? "warn" : ""
-                        }`}
-                        style={{ width: `${Math.min(100, loadPct)}%` }}
-                      />
-                    </div>
+                  <div className="meter-track">
+                    <div
+                      className={`meter-fill ${
+                        pct > 100 ? "danger" : pct >= 80 ? "warn" : ""
+                      }`}
+                      style={{ width: `${Math.min(100, pct)}%` }}
+                    />
                   </div>
                 </div>
               )

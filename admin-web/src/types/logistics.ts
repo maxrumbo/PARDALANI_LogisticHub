@@ -1,12 +1,38 @@
 export type ThemeMode = "light" | "dark"
-export type AdminPage = "overview" | "dispatch" | "fleet" | "knowledge"
+export type AdminPage = "overview" | "dispatch" | "fleet" | "knowledge" | "account"
+export type AccountTab = "profile" | "access"
+export type AdminRole = "Koordinator Hub" | "Admin Gudang" | "Supervisor Rute"
 export type VehicleKind = "motor_bebek" | "motor_matik" | "mobil_box"
+
+export interface AdminAccount {
+  id: string
+  name: string
+  email: string
+  phone: string
+  role: AdminRole
+  hubName: string
+  password: string
+  active: boolean
+  twoFactorEnabled: boolean
+  notifyNewLogin: boolean
+  lastLoginAt: string
+}
+
+export interface LoginActivity {
+  id: string
+  accountEmail: string
+  accountName: string
+  device: string
+  location: string
+  time: string
+  status: "active" | "success" | "blocked"
+}
 export type FleetStatus = "ready" | "dispatched" | "rest"
 export type PackageScenario = "15" | "30" | "50"
 
 export interface GeoCoord {
-  x: number // Normalized 0..1000 X position on Toba Corridor canvas
-  y: number // Normalized 0..560 Y position on Toba Corridor canvas
+  lat: number
+  lng: number
   zone: "Porsea" | "Laguboti" | "Balige"
 }
 

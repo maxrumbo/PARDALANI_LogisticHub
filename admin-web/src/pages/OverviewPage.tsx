@@ -506,9 +506,6 @@ export default function OverviewPage({
                   <article
                     key={pkg.id}
                     className={`shipment-ticket ${isSelected ? "selected" : ""}`}
-                    style={{
-                      borderLeftColor: routeColor,
-                    }}
                     onClick={() => unit && onSelectFleet(unit.id)}
                   >
                     <div className="shipment-ticket-top">

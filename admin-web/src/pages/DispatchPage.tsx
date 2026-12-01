@@ -680,12 +680,6 @@ export default function DispatchPage({
                   key={pkg.id}
                   className={`manifest-waybill-card ${isFocused ? "focused" : ""}`}
                 >
-                  <div
-                    className="manifest-card-accent"
-                    style={{ background: routeColor }}
-                    aria-hidden="true"
-                  />
-
                   <div className="manifest-card-top">
                     <div className="manifest-card-id">
                       <span className="manifest-resi">{pkg.trackingNo}</span>

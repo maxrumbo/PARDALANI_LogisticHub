@@ -465,6 +465,13 @@ export default function DispatchPage({
                             {pkg.isCod
                               ? ` · COD Rp ${pkg.codAmount.toLocaleString("id-ID")}`
                               : ""}
+                            {pkg.deliveryStatus === "delivered"
+                              ? ` · Terkirim${pkg.deliveredAt ? ` (${pkg.deliveredAt})` : ""}`
+                              : pkg.deliveryStatus === "in_transit"
+                                ? " · Sedang Diantar"
+                                : pkg.deliveryStatus === "failed"
+                                  ? " · Jadwal Ulang"
+                                  : ""}
                           </small>
                           <strong>
                             {pkg.recipientName} — {pkg.address.split(",")[0]}
@@ -664,16 +671,30 @@ export default function DispatchPage({
               const isFocused = Boolean(
                 assignedUnit && focusedFleetId === assignedUnit.id,
               )
-              const statusLabel = !assignedUnit
-                ? "Tertunda"
-                : assignedUnit.status === "dispatched"
-                  ? "Di Jalan"
-                  : "Terjadwal"
-              const statusTone = !assignedUnit
-                ? "danger"
-                : assignedUnit.status === "dispatched"
+              const statusLabel =
+                pkg.deliveryStatus === "delivered"
+                  ? `Terkirim${pkg.deliveredAt ? ` · ${pkg.deliveredAt}` : ""}`
+                  : pkg.deliveryStatus === "in_transit"
+                    ? "Sedang Diantar"
+                    : pkg.deliveryStatus === "failed"
+                      ? "Jadwal Ulang"
+                      : !assignedUnit
+                        ? "Tertunda"
+                        : assignedUnit.status === "dispatched"
+                          ? "Di Jalan"
+                          : "Terjadwal"
+              const statusTone =
+                pkg.deliveryStatus === "delivered"
                   ? "ok"
-                  : "muted"
+                  : pkg.deliveryStatus === "in_transit"
+                    ? "warn"
+                    : pkg.deliveryStatus === "failed"
+                      ? "danger"
+                      : !assignedUnit
+                        ? "danger"
+                        : assignedUnit.status === "dispatched"
+                          ? "ok"
+                          : "muted"
 
               return (
                 <article

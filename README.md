@@ -1,20 +1,5 @@
 <div align="center">
-  <h1><img src="./public/favicon.svg" alt="PARDALANI" width="36" height="36" align="absmiddle" />&nbsp;&nbsp;PARDALANI</h1>
-
-  <p>
-    <strong>Platform Operasional Pengantaran &amp; Asisten Kurir</strong><br />
-    Monorepo terpadu untuk koordinator hub dan kurir lapangan koridor <strong>Porsea – Laguboti – Balige</strong>.
-  </p>
-
-  <p>
-    <img src="https://img.shields.io/badge/React-19-1b2143?style=flat-square&logo=react&logoColor=c9f43b" alt="React 19" />
-    <img src="https://img.shields.io/badge/TypeScript-5.7-1b2143?style=flat-square&logo=typescript&logoColor=c9f43b" alt="TypeScript 5.7" />
-    <img src="https://img.shields.io/badge/Tailwind_CSS-v4-1b2143?style=flat-square&logo=tailwindcss&logoColor=c9f43b" alt="Tailwind CSS v4" />
-    <img src="https://img.shields.io/badge/Capacitor-8-1b2143?style=flat-square&logo=capacitor&logoColor=c9f43b" alt="Capacitor 8" />
-    <img src="https://img.shields.io/badge/Leaflet_+_OSRM-Real_Map-1b2143?style=flat-square&logo=leaflet&logoColor=c9f43b" alt="Leaflet OSRM" />
-    <img src="https://img.shields.io/badge/Go_Fiber-Backend-1b2143?style=flat-square&logo=go&logoColor=c9f43b" alt="Go Fiber" />
-  </p>
-</div>
+  <h1><img src="./public/favicon.svg" alt="PARDALANI" width="36" height="36" align="absmiddle" />  PARDALANI</h1>
 
 ---
 
@@ -44,17 +29,17 @@ Tiga kategori armada utama yang dikelola secara otomatis oleh sistem berdasarkan
     <td align="center" width="33%">
       <img src="./admin-web/public/vehicles/motor-bebek.jpg" alt="Motor Bebek" width="240" /><br />
       <strong>Motor Bebek</strong><br />
-      <sub>Maks. 30 kg · 8 jam/shift · Paket Reguler &amp; Prioritas</sub>
+      <sub>Maks. 30 kg · 8 jam/shift · Paket Reguler & Prioritas</sub>
     </td>
     <td align="center" width="33%">
       <img src="./admin-web/public/vehicles/motor-matik.jpg" alt="Motor Matik" width="240" /><br />
       <strong>Motor Matik</strong><br />
-      <sub>Maks. 25 kg · 8 jam/shift · Pengantaran Cepat &amp; Gang Sempit</sub>
+      <sub>Maks. 25 kg · 8 jam/shift · Pengantaran Cepat & Gang Sempit</sub>
     </td>
     <td align="center" width="33%">
       <img src="./admin-web/public/vehicles/mobil-box.jpg" alt="Mobil Box" width="240" /><br />
       <strong>Mobil Box</strong><br />
-      <sub>Maks. 150 kg · 8 jam/shift · Barang Besar &amp; Kargo Hub</sub>
+      <sub>Maks. 150 kg · 8 jam/shift · Barang Besar & Kargo Hub</sub>
     </td>
   </tr>
 </table>
@@ -63,11 +48,11 @@ Tiga kategori armada utama yang dikelola secara otomatis oleh sistem berdasarkan
 
 ## Struktur Monorepo
 
-| Proyek | Direktori | Port Lokal | Fungsi Utama |
-| :--- | :--- | :--- | :--- |
-| **Pardalani Web Admin** | `admin-web/` | `http://localhost:8444` | Pusat kontrol hub, peta rute real-time, pembagian tugas, armada, SOP, dan manajemen akun |
-| **Pardalani Mobile** | `src/` &amp; `android/` | `http://localhost:8443` | Aplikasi asisten kurir harian (browser preview &amp; build native Android APK) |
-| **Backend API** | `backend/` | `http://localhost:8080` | Layanan API Go Fiber dengan penyimpanan MongoDB &amp; Redis |
+| Proyek                        | Direktori                   | Port Lokal                | Fungsi Utama                                                                             |
+| :---------------------------- | :-------------------------- | :------------------------ | :--------------------------------------------------------------------------------------- |
+| **Pardalani Web Admin** | `admin-web/`              | `http://localhost:8444` | Pusat kontrol hub, peta rute real-time, pembagian tugas, armada, SOP, dan manajemen akun |
+| **Pardalani Mobile**    | `src/` &amp; `android/` | `http://localhost:8443` | Aplikasi asisten kurir harian (browser preview &amp; build native Android APK)           |
+| **Backend API**         | `backend/`                | `http://localhost:8080` | Layanan API Go Fiber dengan penyimpanan MongoDB &amp; Redis                              |
 
 ```text
 PARDALANI/
@@ -95,12 +80,12 @@ flowchart LR
 
 ## Ringkasan Fitur
 
-| Pardalani Web Admin (`admin-web/`) | Pardalani Mobile (`src/`) |
-| :--- | :--- |
-| **Ringkasan (Map Command Center):** Peta OSM + OSRM interaktif, filter zona/skenario, inspektor armada mengambang, grafik sparkline, dan kartu tiket pengiriman. | **Asisten Kurir:** Navigasi cepat rute harian, draf pesan pelanggan, cek resi, dan bantuan operasional langsung dari layar ponsel. |
-| **Pembagian Tugas (Editorial Bento):** Showcase kendaraan studio, timeline rute bertitik dengan ETA, peta fokus kurir, dan kartu manifest dengan pindah armada cepat. | **Audit Beban & Tugas:** Pemantauan paket, kapasitas bawaan, dan urutan pemberhentian koridor Toba secara ringkas. |
-| **Armada &amp; Panduan SOP:** Pengaturan kapasitas/status kurir (Siap, Di Jalan, Istirahat) serta pencarian cepat SOP operasional. | **Panduan SOP Lapangan:** Akses cepat aturan COD, barang rentan, dan prosedur pengiriman langsung saat bertugas. |
-| **Autentikasi &amp; Profil:** Halaman login, status armada dinamis di topbar, unggah foto profil, dan manajemen akun pengelola depot. | **Tema &amp; Native Android:** Mode Terang &amp; Gelap selaras Web Admin, siap di-build ke APK melalui Capacitor. |
+| Pardalani Web Admin (`admin-web/`)                                                                                                                                        | Pardalani Mobile (`src/`)                                                                                                              |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ringkasan (Map Command Center):** Peta OSM + OSRM interaktif, filter zona/skenario, inspektor armada mengambang, grafik sparkline, dan kartu tiket pengiriman.      | **Asisten Kurir:** Navigasi cepat rute harian, draf pesan pelanggan, cek resi, dan bantuan operasional langsung dari layar ponsel. |
+| **Pembagian Tugas (Editorial Bento):** Showcase kendaraan studio, timeline rute bertitik dengan ETA, peta fokus kurir, dan kartu manifest dengan pindah armada cepat. | **Audit Beban & Tugas:** Pemantauan paket, kapasitas bawaan, dan urutan pemberhentian koridor Toba secara ringkas.                 |
+| **Armada &amp; Panduan SOP:** Pengaturan kapasitas/status kurir (Siap, Di Jalan, Istirahat) serta pencarian cepat SOP operasional.                                    | **Panduan SOP Lapangan:** Akses cepat aturan COD, barang rentan, dan prosedur pengiriman langsung saat bertugas.                   |
+| **Autentikasi &amp; Profil:** Halaman login, status armada dinamis di topbar, unggah foto profil, dan manajemen akun pengelola depot.                                 | **Tema &amp; Native Android:** Mode Terang &amp; Gelap selaras Web Admin, siap di-build ke APK melalui Capacitor.                  |
 
 ---
 
@@ -117,11 +102,11 @@ Akses di `http://localhost:8444`.
 
 **Akun Demo Login:**
 
-| Peran | Email | Kata Sandi |
-| :--- | :--- | :--- |
+| Peran           | Email                  | Kata Sandi   |
+| :-------------- | :--------------------- | :----------- |
 | Koordinator Hub | `admin@pardalani.id` | `admin123` |
 | Supervisor Rute | `rahel@pardalani.id` | `rahel123` |
-| Admin Gudang | `arya@pardalani.id` | `arya123` |
+| Admin Gudang    | `arya@pardalani.id`  | `arya123`  |
 
 ### 2. Pardalani Mobile
 

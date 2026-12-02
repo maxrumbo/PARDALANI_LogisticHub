@@ -71,6 +71,10 @@ export interface ManifestPackage {
   isPriority: boolean
   serviceHours: number
   distanceFromHubKm: number
+  eta?: string
+  deliveryStatus?: "pending" | "in_transit" | "delivered" | "failed"
+  deliveredAt?: string
+  notes?: string
 }
 
 export interface FleetAssignment {

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math/big"
@@ -62,13 +63,160 @@ type ComplaintDoc struct {
 	CreatedAt time.Time          `bson:"created_at" json:"created_at"`
 }
 
+// ==================== SHARED HUB LOGISTICS MODELS (ADMIN <-> MOBILE) ====================
+
+type GeoCoordDoc struct {
+	Lat  float64 `bson:"lat" json:"lat"`
+	Lng  float64 `bson:"lng" json:"lng"`
+	Zone string  `bson:"zone" json:"zone"`
+}
+
+type FleetUnitDoc struct {
+	ID              string  `bson:"_id" json:"id"`
+	Code            string  `bson:"code" json:"code"`
+	CourierName     string  `bson:"courierName" json:"courierName"`
+	Phone           string  `bson:"phone" json:"phone"`
+	VehicleKind     string  `bson:"vehicleKind" json:"vehicleKind"`
+	VehicleLabel    string  `bson:"vehicleLabel" json:"vehicleLabel"`
+	PlateNo         string  `bson:"plateNo" json:"plateNo"`
+	MaxWeightKg     float64 `bson:"maxWeightKg" json:"maxWeightKg"`
+	MaxWorkHours    float64 `bson:"maxWorkHours" json:"maxWorkHours"`
+	CanCarryLarge   bool    `bson:"canCarryLarge" json:"canCarryLarge"`
+	FuelRateRpPerKm float64 `bson:"fuelRateRpPerKm" json:"fuelRateRpPerKm"`
+	FuelLitersPerKm float64 `bson:"fuelLitersPerKm" json:"fuelLitersPerKm"`
+	Status          string  `bson:"status" json:"status"` // "ready", "dispatched", "rest"
+	RouteColor      string  `bson:"routeColor" json:"routeColor"`
+}
+
+type ManifestPackageDoc struct {
+	ID                string      `bson:"id" json:"id"`
+	TrackingNo        string      `bson:"trackingNo" json:"trackingNo"`
+	RecipientName     string      `bson:"recipientName" json:"recipientName"`
+	Phone             string      `bson:"phone" json:"phone"`
+	Address           string      `bson:"address" json:"address"`
+	Landmark          string      `bson:"landmark" json:"landmark"`
+	Zone              string      `bson:"zone" json:"zone"`
+	Coord             GeoCoordDoc `bson:"coord" json:"coord"`
+	WeightKg          float64     `bson:"weightKg" json:"weightKg"`
+	IsLarge           bool        `bson:"isLarge" json:"isLarge"`
+	IsCod             bool        `bson:"isCod" json:"isCod"`
+	CodAmount         int         `bson:"codAmount" json:"codAmount"`
+	IsFragile         bool        `bson:"isFragile" json:"isFragile"`
+	IsPriority        bool        `bson:"isPriority" json:"isPriority"`
+	ServiceHours      float64     `bson:"serviceHours" json:"serviceHours"`
+	DistanceFromHubKm float64     `bson:"distanceFromHubKm" json:"distanceFromHubKm"`
+	Eta               string      `bson:"eta,omitempty" json:"eta,omitempty"`
+	DeliveryStatus    string      `bson:"deliveryStatus,omitempty" json:"deliveryStatus,omitempty"` // "pending", "in_transit", "delivered", "failed"
+	DeliveredAt       string      `bson:"deliveredAt,omitempty" json:"deliveredAt,omitempty"`
+	Notes             string      `bson:"notes,omitempty" json:"notes,omitempty"`
+}
+
+type DispatchDoc struct {
+	FleetID             string               `bson:"_id" json:"fleetId"`
+	FleetCode           string               `bson:"fleetCode" json:"fleetCode"`
+	CourierName         string               `bson:"courierName" json:"courierName"`
+	VehicleKind         string               `bson:"vehicleKind" json:"vehicleKind"`
+	Packages            []ManifestPackageDoc `bson:"packages" json:"packages"`
+	TotalWeightKg       float64              `bson:"totalWeightKg" json:"totalWeightKg"`
+	TotalWorkHours      float64              `bson:"totalWorkHours" json:"totalWorkHours"`
+	TotalDistanceKm     float64              `bson:"totalDistanceKm" json:"totalDistanceKm"`
+	EstimatedFuelLiters float64              `bson:"estimatedFuelLiters" json:"estimatedFuelLiters"`
+	EstimatedFuelCostRp int                  `bson:"estimatedFuelCostRp" json:"estimatedFuelCostRp"`
+	SavedFuelPct        int                  `bson:"savedFuelPct" json:"savedFuelPct"`
+	CapacityPct         int                  `bson:"capacityPct" json:"capacityPct"`
+	HoursPct            int                  `bson:"hoursPct" json:"hoursPct"`
+	IsWithinLimit       bool                 `bson:"isWithinLimit" json:"isWithinLimit"`
+	DispatchedAt        string               `bson:"dispatchedAt" json:"dispatchedAt"`
+	UpdatedAt           time.Time            `bson:"updatedAt" json:"updatedAt"`
+}
+
+type SopDocumentDoc struct {
+	ID            string   `bson:"_id" json:"id"`
+	FileName      string   `bson:"fileName" json:"fileName"`
+	Title         string   `bson:"title" json:"title"`
+	Format        string   `bson:"format" json:"format"`
+	Category      string   `bson:"category" json:"category"`
+	CategoryLabel string   `bson:"categoryLabel" json:"categoryLabel"`
+	Issuer        string   `bson:"issuer" json:"issuer"`
+	Summary       string   `bson:"summary" json:"summary"`
+	KeyRule       string   `bson:"keyRule" json:"keyRule"`
+	Steps         []string `bson:"steps" json:"steps"`
+	Keywords      []string `bson:"keywords" json:"keywords"`
+	UpdatedAt     string   `bson:"updatedAt" json:"updatedAt"`
+	Active        bool     `bson:"active" json:"active"`
+}
+
+type HubEvent struct {
+	Type        string `json:"type"`
+	FleetID     string `json:"fleetId,omitempty"`
+	FleetCode   string `json:"fleetCode,omitempty"`
+	PackageID   string `json:"packageId,omitempty"`
+	TrackingNo  string `json:"trackingNo,omitempty"`
+	Status      string `json:"status,omitempty"`
+	DeliveredAt string `json:"deliveredAt,omitempty"`
+	Count       int    `json:"count,omitempty"`
+	Message     string `json:"message,omitempty"`
+	Timestamp   string `json:"timestamp"`
+}
+
+type SSEBroker struct {
+	mu      sync.RWMutex
+	clients map[chan string]struct{}
+}
+
+func newSSEBroker() *SSEBroker {
+	return &SSEBroker{
+		clients: make(map[chan string]struct{}),
+	}
+}
+
+func (b *SSEBroker) Subscribe() chan string {
+	ch := make(chan string, 16)
+	b.mu.Lock()
+	b.clients[ch] = struct{}{}
+	b.mu.Unlock()
+	return ch
+}
+
+func (b *SSEBroker) Unsubscribe(ch chan string) {
+	b.mu.Lock()
+	if _, ok := b.clients[ch]; ok {
+		delete(b.clients, ch)
+		close(ch)
+	}
+	b.mu.Unlock()
+}
+
+func (b *SSEBroker) Broadcast(evt HubEvent) {
+	if evt.Timestamp == "" {
+		evt.Timestamp = time.Now().Format(time.RFC3339)
+	}
+	raw, err := json.Marshal(evt)
+	if err != nil {
+		return
+	}
+	payload := string(raw)
+	b.mu.RLock()
+	for ch := range b.clients {
+		select {
+		case ch <- payload:
+		default:
+		}
+	}
+	b.mu.RUnlock()
+}
+
 var (
 	mongoClient          *mongo.Client
 	usersCollection      *mongo.Collection
 	sessionsCollection   *mongo.Collection
 	messagesCollection   *mongo.Collection
 	complaintsCollection *mongo.Collection
+	fleetCollection      *mongo.Collection
+	dispatchesCollection *mongo.Collection
+	sopCollection        *mongo.Collection
 	redisClient          *redis.Client
+	hubBroker            = newSSEBroker()
 
 	// In-memory fallback stores when MongoDB / Redis are offline
 	memUsers    = make(map[string]UserDoc)
@@ -84,9 +232,47 @@ var (
 			{SessionID: "session_1", Sender: "ai", Text: "Rute tercepat sudah siap. Saya sudah menyusun 4 tujuan berdasarkan jarak, prioritas, dan waktu penerima.\n\n- Paket prioritas diantar lebih dulu.\n- Satu paket pecah belah perlu posisi tegak.\n- Hindari Jl. Sudirman hingga pukul 10.30.", CreatedAt: time.Now().Add(-2 * time.Hour + time.Minute)},
 		},
 	}
-	memOTPs = make(map[string]string)
-	memMu   sync.RWMutex
+	memOTPs       = make(map[string]string)
+	memFleet      = defaultFleetUnits()
+	memDispatches = make(map[string]DispatchDoc)
+	memSops       = make([]SopDocumentDoc, 0)
+	memMu         sync.RWMutex
 )
+
+func defaultFleetUnits() []FleetUnitDoc {
+	return []FleetUnitDoc{
+		{
+			ID: "fleet_k1", Code: "K1", CourierName: "Rizky Siregar", Phone: "081260110001",
+			VehicleKind: "motor_bebek", VehicleLabel: "Motor Bebek", PlateNo: "BB 4120 EA",
+			MaxWeightKg: 15, MaxWorkHours: 8, CanCarryLarge: false,
+			FuelRateRpPerKm: 1500, FuelLitersPerKm: 0.022, Status: "ready", RouteColor: "#25254f",
+		},
+		{
+			ID: "fleet_k2", Code: "K2", CourierName: "Andi Hutabarat", Phone: "081370220002",
+			VehicleKind: "motor_matik", VehicleLabel: "Motor Matik", PlateNo: "BB 5831 EB",
+			MaxWeightKg: 20, MaxWorkHours: 8, CanCarryLarge: false,
+			FuelRateRpPerKm: 1650, FuelLitersPerKm: 0.025, Status: "ready", RouteColor: "#247c55",
+		},
+		{
+			ID: "fleet_k3", Code: "K3", CourierName: "Budi Tampubolon", Phone: "085261330003",
+			VehicleKind: "mobil_box", VehicleLabel: "Mobil Box", PlateNo: "BB 8902 EC",
+			MaxWeightKg: 200, MaxWorkHours: 8, CanCarryLarge: true,
+			FuelRateRpPerKm: 1800, FuelLitersPerKm: 0.085, Status: "ready", RouteColor: "#52588c",
+		},
+		{
+			ID: "fleet_k4", Code: "K4", CourierName: "Dedi Simanjuntak", Phone: "081264440004",
+			VehicleKind: "motor_matik", VehicleLabel: "Motor Matik", PlateNo: "BB 6290 ED",
+			MaxWeightKg: 20, MaxWorkHours: 8, CanCarryLarge: false,
+			FuelRateRpPerKm: 1650, FuelLitersPerKm: 0.025, Status: "ready", RouteColor: "#8a6d3b",
+		},
+		{
+			ID: "fleet_k5", Code: "K5", CourierName: "Hendra Siahaan", Phone: "081375550005",
+			VehicleKind: "mobil_box", VehicleLabel: "Mobil Box", PlateNo: "BB 8114 EE",
+			MaxWeightKg: 200, MaxWorkHours: 8, CanCarryLarge: true,
+			FuelRateRpPerKm: 1800, FuelLitersPerKm: 0.085, Status: "ready", RouteColor: "#3a6b7c",
+		},
+	}
+}
 
 func hashPassword(password string) string {
 	hasher := sha256.New()
@@ -178,12 +364,24 @@ func initStorage() {
 			sessionsCollection = db.Collection("sessions")
 			messagesCollection = db.Collection("messages")
 			complaintsCollection = db.Collection("complaints")
+			fleetCollection = db.Collection("fleet_units")
+			dispatchesCollection = db.Collection("dispatches")
+			sopCollection = db.Collection("sop_documents")
 
 			// Create Unique Index for email
 			_, _ = usersCollection.Indexes().CreateOne(ctx, mongo.IndexModel{
 				Keys:    bson.D{{Key: "email", Value: 1}},
 				Options: options.Index().SetUnique(true),
 			})
+			// Seed default fleet units into MongoDB if empty
+			if cnt, err := fleetCollection.CountDocuments(ctx, bson.M{}); err == nil && cnt == 0 {
+				defaults := defaultFleetUnits()
+				docs := make([]interface{}, len(defaults))
+				for i, u := range defaults {
+					docs[i] = u
+				}
+				_, _ = fleetCollection.InsertMany(ctx, docs)
+			}
 		}
 	}
 
@@ -219,7 +417,7 @@ func main() {
 	app.Use(cors.New(cors.Config{
 		AllowOrigins: "*",
 		AllowHeaders: "Origin, Content-Type, Accept, Authorization",
-		AllowMethods: "GET, POST, PUT, DELETE, OPTIONS",
+		AllowMethods: "GET, POST, PUT, PATCH, DELETE, OPTIONS",
 	}))
 
 	// Health Check Endpoint
@@ -918,6 +1116,634 @@ func main() {
 		})
 
 		return nil
+	})
+
+	// ==================== SHARED HUB LOGISTICS ENDPOINTS (ADMIN <-> MOBILE) ====================
+
+	loadAllFleet := func(ctx context.Context) []FleetUnitDoc {
+		if fleetCollection != nil {
+			cursor, err := fleetCollection.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{Key: "code", Value: 1}}))
+			if err == nil {
+				defer cursor.Close(ctx)
+				var list []FleetUnitDoc
+				if err := cursor.All(ctx, &list); err == nil && len(list) > 0 {
+					return list
+				}
+			}
+		}
+		memMu.RLock()
+		defer memMu.RUnlock()
+		res := make([]FleetUnitDoc, len(memFleet))
+		copy(res, memFleet)
+		return res
+	}
+
+	resolveFleetID := func(ctx context.Context, raw string) (string, string) {
+		key := strings.TrimSpace(raw)
+		if key == "" {
+			return "", ""
+		}
+		fleetList := loadAllFleet(ctx)
+		for _, u := range fleetList {
+			if strings.EqualFold(u.ID, key) || strings.EqualFold(u.Code, key) {
+				return u.ID, u.Code
+			}
+		}
+		return key, strings.ToUpper(key)
+	}
+
+	loadAllDispatches := func(ctx context.Context) []DispatchDoc {
+		if dispatchesCollection != nil {
+			cursor, err := dispatchesCollection.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{Key: "fleetCode", Value: 1}}))
+			if err == nil {
+				defer cursor.Close(ctx)
+				var list []DispatchDoc
+				if err := cursor.All(ctx, &list); err == nil {
+					if list == nil {
+						return []DispatchDoc{}
+					}
+					return list
+				}
+			}
+		}
+		memMu.RLock()
+		defer memMu.RUnlock()
+		res := make([]DispatchDoc, 0, len(memDispatches))
+		for _, d := range memDispatches {
+			res = append(res, d)
+		}
+		return res
+	}
+
+	loadDispatchByFleet := func(ctx context.Context, fleetID string) (DispatchDoc, bool) {
+		if dispatchesCollection != nil {
+			var doc DispatchDoc
+			err := dispatchesCollection.FindOne(ctx, bson.M{"_id": fleetID}).Decode(&doc)
+			if err == nil {
+				return doc, true
+			}
+		}
+		memMu.RLock()
+		doc, ok := memDispatches[fleetID]
+		memMu.RUnlock()
+		return doc, ok
+	}
+
+	saveDispatch := func(ctx context.Context, doc DispatchDoc) error {
+		doc.UpdatedAt = time.Now()
+		if doc.DispatchedAt == "" {
+			doc.DispatchedAt = time.Now().Format("15:04")
+		}
+		for i := range doc.Packages {
+			if doc.Packages[i].DeliveryStatus == "" {
+				doc.Packages[i].DeliveryStatus = "pending"
+			}
+			if doc.Packages[i].Eta == "" {
+				mins := 8*60 + 25 + i*18
+				doc.Packages[i].Eta = fmt.Sprintf("%02d.%02d", (mins/60)%24, mins%60)
+			}
+		}
+
+		if dispatchesCollection != nil {
+			_, err := dispatchesCollection.ReplaceOne(
+				ctx,
+				bson.M{"_id": doc.FleetID},
+				doc,
+				options.Replace().SetUpsert(true),
+			)
+			if err != nil {
+				return err
+			}
+		}
+		memMu.Lock()
+		memDispatches[doc.FleetID] = doc
+		memMu.Unlock()
+
+		if redisClient != nil {
+			if raw, err := json.Marshal(doc); err == nil {
+				_ = redisClient.Set(ctx, "dispatch:"+doc.FleetID, string(raw), 24*time.Hour).Err()
+			}
+		}
+		return nil
+	}
+
+	loadAllSops := func(ctx context.Context, activeOnly bool) []SopDocumentDoc {
+		if sopCollection != nil {
+			filter := bson.M{}
+			if activeOnly {
+				filter["active"] = true
+			}
+			cursor, err := sopCollection.Find(ctx, filter)
+			if err == nil {
+				defer cursor.Close(ctx)
+				var list []SopDocumentDoc
+				if err := cursor.All(ctx, &list); err == nil {
+					if list == nil {
+						return []SopDocumentDoc{}
+					}
+					return list
+				}
+			}
+		}
+		memMu.RLock()
+		defer memMu.RUnlock()
+		res := make([]SopDocumentDoc, 0, len(memSops))
+		for _, d := range memSops {
+			if activeOnly && !d.Active {
+				continue
+			}
+			res = append(res, d)
+		}
+		return res
+	}
+
+	// GET Full Hub State (for Admin Web bootstrap & live refresh)
+	app.Get("/api/hub/state", func(c *fiber.Ctx) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		return c.JSON(fiber.Map{
+			"status":       "ok",
+			"fleet":        loadAllFleet(ctx),
+			"dispatches":   loadAllDispatches(ctx),
+			"sopDocuments": loadAllSops(ctx, false),
+			"updatedAt":    time.Now().Format(time.RFC3339),
+		})
+	})
+
+	// Real-Time Hub Sync SSE Stream (Admin Web <-> Mobile)
+	app.Get("/api/hub/events", func(c *fiber.Ctx) error {
+		c.Set("Content-Type", "text/event-stream")
+		c.Set("Cache-Control", "no-cache")
+		c.Set("Connection", "keep-alive")
+		c.Set("Transfer-Encoding", "chunked")
+
+		ch := hubBroker.Subscribe()
+
+		c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
+			defer hubBroker.Unsubscribe(ch)
+
+			initEvt, _ := json.Marshal(HubEvent{
+				Type:      "connected",
+				Message:   "Terhubung ke Pardalani Hub Sync",
+				Timestamp: time.Now().Format(time.RFC3339),
+			})
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", string(initEvt)); err != nil {
+				return
+			}
+			if err := w.Flush(); err != nil {
+				return
+			}
+
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+
+			for {
+				select {
+				case payload, ok := <-ch:
+					if !ok {
+						return
+					}
+					if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
+						return
+					}
+					if err := w.Flush(); err != nil {
+						return
+					}
+				case <-ticker.C:
+					if _, err := fmt.Fprintf(w, ": ping\n\n"); err != nil {
+						return
+					}
+					if err := w.Flush(); err != nil {
+						return
+					}
+				}
+			}
+		})
+
+		return nil
+	})
+
+	// Fleet Management Endpoints
+	app.Get("/api/fleet", func(c *fiber.Ctx) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return c.JSON(fiber.Map{
+			"status": "ok",
+			"fleet":  loadAllFleet(ctx),
+		})
+	})
+
+	app.Put("/api/fleet", func(c *fiber.Ctx) error {
+		type Req struct {
+			Fleet []FleetUnitDoc `json:"fleet"`
+		}
+		var req Req
+		if err := c.BodyParser(&req); err != nil {
+			return c.Status(400).JSON(fiber.Map{"error": "Invalid fleet payload"})
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if fleetCollection != nil {
+			for _, u := range req.Fleet {
+				_, _ = fleetCollection.ReplaceOne(
+					ctx,
+					bson.M{"_id": u.ID},
+					u,
+					options.Replace().SetUpsert(true),
+				)
+			}
+		}
+		memMu.Lock()
+		memFleet = req.Fleet
+		memMu.Unlock()
+
+		hubBroker.Broadcast(HubEvent{
+			Type:    "fleet_updated",
+			Count:   len(req.Fleet),
+			Message: "Daftar armada diperbarui",
+		})
+
+		return c.JSON(fiber.Map{"status": "ok", "count": len(req.Fleet)})
+	})
+
+	app.Post("/api/fleet", func(c *fiber.Ctx) error {
+		var unit FleetUnitDoc
+		if err := c.BodyParser(&unit); err != nil || unit.ID == "" {
+			return c.Status(400).JSON(fiber.Map{"error": "Invalid fleet unit"})
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if fleetCollection != nil {
+			_, err := fleetCollection.ReplaceOne(
+				ctx,
+				bson.M{"_id": unit.ID},
+				unit,
+				options.Replace().SetUpsert(true),
+			)
+			if err != nil {
+				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			}
+		}
+		memMu.Lock()
+		replaced := false
+		for i, u := range memFleet {
+			if u.ID == unit.ID {
+				memFleet[i] = unit
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			memFleet = append(memFleet, unit)
+		}
+		memMu.Unlock()
+
+		hubBroker.Broadcast(HubEvent{
+			Type:      "fleet_updated",
+			FleetID:   unit.ID,
+			FleetCode: unit.Code,
+			Message:   fmt.Sprintf("Armada %s (%s) ditambahkan", unit.Code, unit.CourierName),
+		})
+
+		return c.JSON(fiber.Map{"status": "ok", "unit": unit})
+	})
+
+	app.Patch("/api/fleet/:id/status", func(c *fiber.Ctx) error {
+		type Req struct {
+			Status string `json:"status"`
+		}
+		var req Req
+		if err := c.BodyParser(&req); err != nil || req.Status == "" {
+			return c.Status(400).JSON(fiber.Map{"error": "Status is required"})
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		fleetID, fleetCode := resolveFleetID(ctx, c.Params("id"))
+
+		if fleetCollection != nil {
+			_, _ = fleetCollection.UpdateOne(
+				ctx,
+				bson.M{"_id": fleetID},
+				bson.M{"$set": bson.M{"status": req.Status}},
+			)
+		}
+		memMu.Lock()
+		for i, u := range memFleet {
+			if u.ID == fleetID {
+				memFleet[i].Status = req.Status
+				break
+			}
+		}
+		memMu.Unlock()
+
+		hubBroker.Broadcast(HubEvent{
+			Type:      "fleet_updated",
+			FleetID:   fleetID,
+			FleetCode: fleetCode,
+			Status:    req.Status,
+			Message:   fmt.Sprintf("Status armada %s diubah menjadi %s", fleetCode, req.Status),
+		})
+
+		return c.JSON(fiber.Map{"status": "ok", "fleetId": fleetID, "fleetStatus": req.Status})
+	})
+
+	// Dispatch Endpoints (Admin Web -> Mobile Courier)
+	app.Get("/api/dispatch", func(c *fiber.Ctx) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return c.JSON(fiber.Map{
+			"status":     "ok",
+			"dispatches": loadAllDispatches(ctx),
+		})
+	})
+
+	app.Get("/api/dispatch/:fleetId", func(c *fiber.Ctx) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		fleetID, fleetCode := resolveFleetID(ctx, c.Params("fleetId"))
+		doc, ok := loadDispatchByFleet(ctx, fleetID)
+		if !ok {
+			return c.JSON(fiber.Map{
+				"status":    "empty",
+				"fleetId":   fleetID,
+				"fleetCode": fleetCode,
+				"dispatch":  nil,
+			})
+		}
+
+		return c.JSON(fiber.Map{
+			"status":   "ok",
+			"dispatch": doc,
+		})
+	})
+
+	app.Post("/api/dispatch", func(c *fiber.Ctx) error {
+		type Req struct {
+			Assignments []DispatchDoc `json:"assignments"`
+		}
+		var req Req
+		if err := c.BodyParser(&req); err != nil || len(req.Assignments) == 0 {
+			return c.Status(400).JSON(fiber.Map{"error": "Assignments payload is required"})
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		fleetList := loadAllFleet(ctx)
+		fleetMap := make(map[string]FleetUnitDoc, len(fleetList))
+		for _, u := range fleetList {
+			fleetMap[u.ID] = u
+		}
+
+		saved := make([]DispatchDoc, 0, len(req.Assignments))
+		for _, item := range req.Assignments {
+			if item.FleetID == "" {
+				continue
+			}
+			if u, exists := fleetMap[item.FleetID]; exists {
+				if item.FleetCode == "" {
+					item.FleetCode = u.Code
+				}
+				if item.CourierName == "" {
+					item.CourierName = u.CourierName
+				}
+				if item.VehicleKind == "" {
+					item.VehicleKind = u.VehicleKind
+				}
+			}
+
+			// Preserve existing package delivery status if same package ID was already updated by courier
+			if prev, exists := loadDispatchByFleet(ctx, item.FleetID); exists {
+				prevStatus := make(map[string]ManifestPackageDoc, len(prev.Packages))
+				for _, p := range prev.Packages {
+					prevStatus[p.ID] = p
+				}
+				for i := range item.Packages {
+					if item.Packages[i].DeliveryStatus == "" {
+						if oldPkg, found := prevStatus[item.Packages[i].ID]; found && oldPkg.DeliveryStatus != "" {
+							item.Packages[i].DeliveryStatus = oldPkg.DeliveryStatus
+							item.Packages[i].DeliveredAt = oldPkg.DeliveredAt
+							if item.Packages[i].Notes == "" {
+								item.Packages[i].Notes = oldPkg.Notes
+							}
+						}
+					}
+				}
+			}
+
+			if err := saveDispatch(ctx, item); err != nil {
+				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			}
+
+			// Mark fleet unit as dispatched if it has packages
+			if len(item.Packages) > 0 {
+				if fleetCollection != nil {
+					_, _ = fleetCollection.UpdateOne(
+						ctx,
+						bson.M{"_id": item.FleetID},
+						bson.M{"$set": bson.M{"status": "dispatched"}},
+					)
+				}
+				memMu.Lock()
+				for i, u := range memFleet {
+					if u.ID == item.FleetID {
+						memFleet[i].Status = "dispatched"
+						break
+					}
+				}
+				memMu.Unlock()
+			}
+
+			saved = append(saved, item)
+			hubBroker.Broadcast(HubEvent{
+				Type:      "dispatch_updated",
+				FleetID:   item.FleetID,
+				FleetCode: item.FleetCode,
+				Count:     len(item.Packages),
+				Message:   fmt.Sprintf("Tugas baru (%d paket) dikirim ke %s (%s)", len(item.Packages), item.FleetCode, item.CourierName),
+			})
+		}
+
+		log.Printf("[Dispatch Sync] %d armada berhasil dikirim & disiarkan ke kurir mobile\n", len(saved))
+
+		return c.JSON(fiber.Map{
+			"status":     "ok",
+			"dispatches": saved,
+			"count":      len(saved),
+		})
+	})
+
+	// Package Delivery Status Update (Mobile Courier -> Admin Web)
+	app.Patch("/api/dispatch/:fleetId/packages/:packageId/status", func(c *fiber.Ctx) error {
+		type Req struct {
+			Status      string `json:"status"`
+			DeliveredAt string `json:"deliveredAt"`
+			Notes       string `json:"notes"`
+		}
+		var req Req
+		if err := c.BodyParser(&req); err != nil || req.Status == "" {
+			return c.Status(400).JSON(fiber.Map{"error": "Package status is required"})
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		fleetID, _ := resolveFleetID(ctx, c.Params("fleetId"))
+		pkgID := c.Params("packageId")
+
+		doc, ok := loadDispatchByFleet(ctx, fleetID)
+		if !ok {
+			return c.Status(404).JSON(fiber.Map{"error": "Dispatch not found for fleet"})
+		}
+
+		updatedTracking := ""
+		found := false
+		for i := range doc.Packages {
+			if doc.Packages[i].ID == pkgID || strings.EqualFold(doc.Packages[i].TrackingNo, pkgID) {
+				doc.Packages[i].DeliveryStatus = req.Status
+				if req.Status == "delivered" {
+					if req.DeliveredAt != "" {
+						doc.Packages[i].DeliveredAt = req.DeliveredAt
+					} else {
+						doc.Packages[i].DeliveredAt = time.Now().Format("15:04")
+					}
+				} else {
+					doc.Packages[i].DeliveredAt = ""
+				}
+				if req.Notes != "" {
+					doc.Packages[i].Notes = req.Notes
+				}
+				updatedTracking = doc.Packages[i].TrackingNo
+				found = true
+				break
+			}
+		}
+
+		if !found {
+			return c.Status(404).JSON(fiber.Map{"error": "Package not found in dispatch"})
+		}
+
+		if err := saveDispatch(ctx, doc); err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+		}
+
+		hubBroker.Broadcast(HubEvent{
+			Type:        "package_status_updated",
+			FleetID:     doc.FleetID,
+			FleetCode:   doc.FleetCode,
+			PackageID:   pkgID,
+			TrackingNo:  updatedTracking,
+			Status:      req.Status,
+			DeliveredAt: req.DeliveredAt,
+			Message:     fmt.Sprintf("Kurir %s (%s): %s -> %s", doc.FleetCode, doc.CourierName, updatedTracking, req.Status),
+		})
+
+		log.Printf("[Mobile Status Update] Fleet: %s | Pkg: %s (%s) -> %s\n", doc.FleetCode, pkgID, updatedTracking, req.Status)
+
+		return c.JSON(fiber.Map{
+			"status":     "ok",
+			"fleetId":    doc.FleetID,
+			"packageId":  pkgID,
+			"trackingNo": updatedTracking,
+			"newStatus":  req.Status,
+			"dispatch":   doc,
+		})
+	})
+
+	// Shared SOP Documents Endpoints (Admin Web -> Mobile Courier)
+	app.Get("/api/sop", func(c *fiber.Ctx) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		activeOnly := strings.EqualFold(c.Query("active"), "true")
+		return c.JSON(fiber.Map{
+			"status":    "ok",
+			"documents": loadAllSops(ctx, activeOnly),
+		})
+	})
+
+	app.Put("/api/sop", func(c *fiber.Ctx) error {
+		type Req struct {
+			Documents []SopDocumentDoc `json:"documents"`
+		}
+		var req Req
+		if err := c.BodyParser(&req); err != nil {
+			return c.Status(400).JSON(fiber.Map{"error": "Invalid SOP documents payload"})
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if sopCollection != nil {
+			for _, d := range req.Documents {
+				_, _ = sopCollection.ReplaceOne(
+					ctx,
+					bson.M{"_id": d.ID},
+					d,
+					options.Replace().SetUpsert(true),
+				)
+			}
+		}
+		memMu.Lock()
+		memSops = req.Documents
+		memMu.Unlock()
+
+		hubBroker.Broadcast(HubEvent{
+			Type:    "sop_updated",
+			Count:   len(req.Documents),
+			Message: "Pustaka SOP diperbarui oleh Admin Hub",
+		})
+
+		return c.JSON(fiber.Map{"status": "ok", "count": len(req.Documents)})
+	})
+
+	app.Post("/api/sop", func(c *fiber.Ctx) error {
+		var doc SopDocumentDoc
+		if err := c.BodyParser(&doc); err != nil || doc.ID == "" {
+			return c.Status(400).JSON(fiber.Map{"error": "Invalid SOP document"})
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		if sopCollection != nil {
+			_, err := sopCollection.ReplaceOne(
+				ctx,
+				bson.M{"_id": doc.ID},
+				doc,
+				options.Replace().SetUpsert(true),
+			)
+			if err != nil {
+				return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+			}
+		}
+		memMu.Lock()
+		replaced := false
+		for i, existing := range memSops {
+			if existing.ID == doc.ID {
+				memSops[i] = doc
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			memSops = append([]SopDocumentDoc{doc}, memSops...)
+		}
+		memMu.Unlock()
+
+		hubBroker.Broadcast(HubEvent{
+			Type:    "sop_updated",
+			Message: fmt.Sprintf("Dokumen SOP baru \"%s\" diterbitkan", doc.Title),
+		})
+
+		return c.JSON(fiber.Map{"status": "ok", "document": doc})
 	})
 
 	log.Printf("🚀 Server Go Fiber berjalan di http://localhost:%s\n", port)

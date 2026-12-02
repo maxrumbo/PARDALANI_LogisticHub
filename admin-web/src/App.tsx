@@ -13,6 +13,18 @@ import {
   summarizeAssignments,
 } from "./services/adminEngine"
 import {
+  addFleetUnitToHub,
+  addSopToHub,
+  checkHubHealth,
+  fetchHubState,
+  sendDispatchToHub,
+  subscribeHubEvents,
+  syncFleetToHub,
+  syncSopsToHub,
+  updateFleetStatusOnHub,
+  type HubEvent,
+} from "./services/hubApi"
+import {
   generateManifestScenario,
   INITIAL_ADMIN_ACCOUNTS,
   INITIAL_FLEET,
@@ -24,6 +36,7 @@ import type {
   AdminAccount,
   AdminPage,
   DispatchSummary,
+  FleetAssignment,
   FleetUnit,
   LoginActivity,
   ManifestPackage,
@@ -123,6 +136,13 @@ export default function App() {
   )
   const [inspectedFleetId, setInspectedFleetId] = useState<string | null>(null)
   const [isAllocating, setIsAllocating] = useState(false)
+  const [hubSyncStatus, setHubSyncStatus] = useState<
+    "checking" | "connected" | "offline"
+  >("checking")
+  const [hubStorageInfo, setHubStorageInfo] = useState<{
+    mongo?: string
+    redis?: string
+  }>({})
   const [toast, setToast] = useState("")
 
   const [summary, setSummary] = useState<DispatchSummary>(() =>
@@ -131,6 +151,14 @@ export default function App() {
       [],
     ),
   )
+
+  const summaryRef = useRef(summary)
+  summaryRef.current = summary
+  const fleetRef = useRef(fleet)
+  fleetRef.current = fleet
+  const packagesRef = useRef(packages)
+  packagesRef.current = packages
+  const skipNextAutoAllocRef = useRef(false)
 
   const currentUser = accounts.find((a) => a.id === currentUserId) || null
 
@@ -185,16 +213,187 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handleClickOutside)
   }, [profileMenuOpen, statusMenuOpen])
 
-  // Re-run clean automatic allocation whenever packages or fleet availability changes
+  const allocationTriggerKey = `${packages
+    .map((p) => `${p.id}:${p.weightKg}:${p.zone}`)
+    .join("|")}__${fleet
+    .map((f) => `${f.id}:${f.status === "rest" ? "rest" : "active"}:${f.maxWeightKg}`)
+    .join("|")}`
+
+  // Re-run clean automatic allocation whenever manifest list or fleet active/rest availability changes
   useEffect(() => {
+    if (skipNextAutoAllocRef.current) {
+      skipNextAutoAllocRef.current = false
+      return
+    }
     let active = true
-    runFleetAllocation(packages, fleet).then((res) => {
-      if (active) setSummary(res)
+    runFleetAllocation(packagesRef.current, fleetRef.current).then((res) => {
+      if (!active) return
+      const statusLookup = new Map<
+        string,
+        {
+          deliveryStatus?: ManifestPackage["deliveryStatus"]
+          deliveredAt?: string
+          notes?: string
+        }
+      >()
+      summaryRef.current.assignments.forEach((a) => {
+        a.packages.forEach((p) => {
+          if (p.deliveryStatus) {
+            statusLookup.set(p.id, {
+              deliveryStatus: p.deliveryStatus,
+              deliveredAt: p.deliveredAt,
+              notes: p.notes,
+            })
+          }
+        })
+      })
+      const dispatchedLookup = new Map<string, string | undefined>(
+        summaryRef.current.assignments.map((a) => [a.fleetId, a.dispatchedAt]),
+      )
+
+      const mergedAssignments = res.assignments.map((a) => ({
+        ...a,
+        dispatchedAt: dispatchedLookup.get(a.fleetId) || a.dispatchedAt,
+        packages: a.packages.map((p) => {
+          const prevStatus = statusLookup.get(p.id)
+          return prevStatus ? { ...p, ...prevStatus } : p
+        }),
+      }))
+      setSummary(summarizeAssignments(mergedAssignments, res.unassigned))
     })
     return () => {
       active = false
     }
-  }, [packages, fleet])
+  }, [allocationTriggerKey])
+
+  // Bootstrap & real-time SSE sync with Go Fiber Backend (Admin Web <-> Mobile)
+  useEffect(() => {
+    let mounted = true
+
+    const bootstrapHub = async () => {
+      const health = await checkHubHealth()
+      if (!mounted) return
+      if (!health.ok) {
+        setHubSyncStatus("offline")
+        return
+      }
+      setHubSyncStatus("connected")
+      setHubStorageInfo({ mongo: health.mongo, redis: health.redis })
+
+      const state = await fetchHubState()
+      if (!mounted || !state) return
+
+      const effectiveFleet = state.fleet.length > 0 ? state.fleet : INITIAL_FLEET
+      if (state.fleet.length > 0) {
+        setFleet(state.fleet)
+      } else {
+        void syncFleetToHub(INITIAL_FLEET)
+      }
+
+      if (state.sopDocuments.length > 0) {
+        setDocuments(state.sopDocuments)
+      } else {
+        void syncSopsToHub(INITIAL_SOP_DOCUMENTS)
+      }
+
+      if (state.dispatches.length > 0) {
+        const dispatchByFleet = new Map(
+          state.dispatches.map((d) => [d.fleetId, d]),
+        )
+        const dispatchedPkgs: ManifestPackage[] = []
+        const seenPkgIds = new Set<string>()
+        const restoredAssignments = effectiveFleet.map((unit) => {
+          const rec = dispatchByFleet.get(unit.id)
+          const unitPkgs = rec?.packages ?? []
+          unitPkgs.forEach((p) => {
+            if (!seenPkgIds.has(p.id)) {
+              seenPkgIds.add(p.id)
+              dispatchedPkgs.push(p)
+            }
+          })
+          return buildAssignmentForFleet(unit, unitPkgs, rec?.dispatchedAt)
+        })
+
+        if (dispatchedPkgs.length > 0) {
+          skipNextAutoAllocRef.current = true
+          setPackages(dispatchedPkgs)
+          setSummary(summarizeAssignments(restoredAssignments, []))
+        }
+      }
+    }
+
+    void bootstrapHub()
+
+    const unsubscribe = subscribeHubEvents(
+      (evt: HubEvent) => {
+        if (!mounted) return
+        if (evt.type === "connected") {
+          setHubSyncStatus("connected")
+          return
+        }
+        if (evt.type === "package_status_updated" && evt.packageId && evt.status) {
+          const nextPkgStatus = evt.status as ManifestPackage["deliveryStatus"]
+          const nextDeliveredAt = evt.deliveredAt
+
+          setPackages((prev) =>
+            prev.map((p) =>
+              p.id === evt.packageId || p.trackingNo === evt.trackingNo
+                ? {
+                    ...p,
+                    deliveryStatus: nextPkgStatus,
+                    deliveredAt:
+                      nextPkgStatus === "delivered"
+                        ? nextDeliveredAt || p.deliveredAt
+                        : undefined,
+                  }
+                : p,
+            ),
+          )
+
+          setSummary((prev) => {
+            const nextAssignments = prev.assignments.map((a) => ({
+              ...a,
+              packages: a.packages.map((p) =>
+                p.id === evt.packageId || p.trackingNo === evt.trackingNo
+                  ? {
+                      ...p,
+                      deliveryStatus: nextPkgStatus,
+                      deliveredAt:
+                        nextPkgStatus === "delivered"
+                          ? nextDeliveredAt || p.deliveredAt
+                          : undefined,
+                    }
+                  : p,
+              ),
+            }))
+            return summarizeAssignments(nextAssignments, prev.unassigned)
+          })
+
+          const statusText =
+            nextPkgStatus === "delivered"
+              ? "Terkirim"
+              : nextPkgStatus === "in_transit"
+                ? "Sedang Diantar"
+                : nextPkgStatus === "failed"
+                  ? "Jadwal Ulang"
+                  : "Menunggu"
+          showToast(
+            `Update Mobile (${evt.fleetCode || "Kurir"}): ${evt.trackingNo || evt.packageId} · ${statusText}`,
+          )
+        }
+      },
+      (connected) => {
+        if (mounted) {
+          setHubSyncStatus(connected ? "connected" : "offline")
+        }
+      },
+    )
+
+    return () => {
+      mounted = false
+      unsubscribe()
+    }
+  }, [])
 
   const formatNowLabel = () => {
     const time = new Intl.DateTimeFormat("id-ID", {
@@ -359,11 +558,16 @@ export default function App() {
   }
 
   const handleMovePackage = (pkgId: string, targetFleetId: string) => {
+    let affectedDispatched: FleetAssignment[] = []
     setSummary((prev) => {
       let movedPkg: ManifestPackage | undefined
+      let sourceFleetId = ""
       const cleaned = prev.assignments.map((a) => {
         const found = a.packages.find((p) => p.id === pkgId)
-        if (found) movedPkg = found
+        if (found) {
+          movedPkg = found
+          sourceFleetId = a.fleetId
+        }
         return {
           ...a,
           packages: a.packages.filter((p) => p.id !== pkgId),
@@ -379,64 +583,143 @@ export default function App() {
           a.fleetId === targetFleetId ? [...a.packages, movedPkg!] : a.packages
         return buildAssignmentForFleet(unit, nextPkgs, a.dispatchedAt)
       })
+
+      affectedDispatched = updatedAssignments.filter((a) => {
+        const unit = fleet.find((f) => f.id === a.fleetId)
+        return (
+          unit?.status === "dispatched" &&
+          (a.fleetId === sourceFleetId || a.fleetId === targetFleetId)
+        )
+      })
+
       return summarizeAssignments(updatedAssignments, prev.unassigned)
     })
+
+    if (affectedDispatched.length > 0) {
+      void sendDispatchToHub(affectedDispatched, fleet)
+    }
     showToast("Paket dipindahkan dan rute armada dihitung ulang")
   }
 
   const handleDispatchFleet = (fleetId: string) => {
     const unit = fleet.find((f) => f.id === fleetId)
     if (!unit) return
-    setFleet((prev) =>
-      prev.map((f) =>
-        f.id === fleetId ? { ...f, status: "dispatched" } : f,
-      ),
+    const nowTime = new Intl.DateTimeFormat("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date())
+
+    const nextFleet = fleet.map((f) =>
+      f.id === fleetId ? { ...f, status: "dispatched" as const } : f,
     )
-    showToast(`Rute & tugas berhasil dikirim ke HP ${unit.courierName}`)
+    setFleet(nextFleet)
+
+    const targetAssignment = summary.assignments.find(
+      (a) => a.fleetId === fleetId,
+    )
+    const updatedTarget = targetAssignment
+      ? { ...targetAssignment, dispatchedAt: nowTime }
+      : undefined
+
+    if (updatedTarget) {
+      setSummary((prev) =>
+        summarizeAssignments(
+          prev.assignments.map((a) =>
+            a.fleetId === fleetId ? updatedTarget : a,
+          ),
+          prev.unassigned,
+        ),
+      )
+      void sendDispatchToHub([updatedTarget], nextFleet).then((synced) => {
+        if (synced) {
+          setHubSyncStatus("connected")
+          showToast(
+            `Rute & ${updatedTarget.packages.length} paket terkirim ke HP ${unit.courierName} (${unit.code})`,
+          )
+        } else {
+          showToast(
+            `Tugas ${unit.courierName} disimpan lokal (server backend belum aktif)`,
+          )
+        }
+      })
+    } else {
+      showToast(`Rute & tugas berhasil dikirim ke HP ${unit.courierName}`)
+    }
   }
 
   const handleDispatchAll = () => {
-    const usedIds = new Set(
-      summary.assignments
-        .filter((a) => a.packages.length > 0)
-        .map((a) => a.fleetId),
+    const nowTime = new Intl.DateTimeFormat("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date())
+
+    const usedAssignments = summary.assignments
+      .filter((a) => a.packages.length > 0)
+      .map((a) => ({ ...a, dispatchedAt: nowTime }))
+    const usedIds = new Set(usedAssignments.map((a) => a.fleetId))
+
+    const nextFleet = fleet.map((f) =>
+      usedIds.has(f.id) && f.status !== "rest"
+        ? { ...f, status: "dispatched" as const }
+        : f,
     )
-    setFleet((prev) =>
-      prev.map((f) =>
-        usedIds.has(f.id) && f.status !== "rest"
-          ? { ...f, status: "dispatched" }
-          : f,
+    setFleet(nextFleet)
+    setSummary((prev) =>
+      summarizeAssignments(
+        prev.assignments.map((a) =>
+          usedIds.has(a.fleetId) ? { ...a, dispatchedAt: nowTime } : a,
+        ),
+        prev.unassigned,
       ),
     )
-    showToast(`Tugas dikirim ke ${usedIds.size} kurir aktif`)
+
+    void sendDispatchToHub(usedAssignments, nextFleet).then((synced) => {
+      if (synced) {
+        setHubSyncStatus("connected")
+        showToast(
+          `Tugas dikirim & disinkronkan ke ${usedIds.size} HP kurir aktif`,
+        )
+      } else {
+        showToast(
+          `Tugas ${usedIds.size} kurir disimpan lokal (server backend belum aktif)`,
+        )
+      }
+    })
   }
 
   const handleToggleRest = (fleetId: string) => {
+    const target = fleet.find((f) => f.id === fleetId)
+    const nextStatus = target?.status === "rest" ? "ready" : "rest"
     setFleet((prev) =>
       prev.map((f) =>
-        f.id === fleetId
-          ? { ...f, status: f.status === "rest" ? "ready" : "rest" }
-          : f,
+        f.id === fleetId ? { ...f, status: nextStatus } : f,
       ),
     )
+    void updateFleetStatusOnHub(fleetId, nextStatus)
     showToast("Status armada diperbarui · alokasi disesuaikan otomatis")
   }
 
   const handleAddFleetUnit = (unit: FleetUnit) => {
     setFleet((prev) => [...prev, unit])
+    void addFleetUnitToHub(unit)
     showToast(`Armada ${unit.code} (${unit.courierName}) ditambahkan`)
   }
 
   const handleToggleDocument = (docId: string) => {
-    setDocuments((prev) =>
-      prev.map((d) => (d.id === docId ? { ...d, active: !d.active } : d)),
+    const nextDocs = documents.map((d) =>
+      d.id === docId ? { ...d, active: !d.active } : d,
     )
-    showToast("Status dokumen panduan diperbarui")
+    setDocuments(nextDocs)
+    void syncSopsToHub(nextDocs)
+    showToast("Status dokumen panduan diperbarui & disinkron ke Mobile")
   }
 
   const handleUploadDocument = (doc: SopDocument) => {
     setDocuments((prev) => [doc, ...prev])
-    showToast(`Dokumen "${doc.title}" ditambahkan ke pustaka`)
+    void addSopToHub(doc)
+    showToast(`Dokumen "${doc.title}" ditambahkan & diterbitkan ke Mobile`)
   }
 
   const openFleetFromAnywhere = (fleetId: string) => {
@@ -618,6 +901,37 @@ export default function App() {
                       <span>
                         {summary.totalPackages} paket · {summary.totalWeightKg} kg ·{" "}
                         {summary.totalDistanceKm} km
+                      </span>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          marginTop: "6px",
+                          fontSize: "11px",
+                          fontWeight: 600,
+                          color:
+                            hubSyncStatus === "connected"
+                              ? "var(--ok, #16a34a)"
+                              : "var(--muted)",
+                        }}
+                      >
+                        <span
+                          className={`status-dot ${
+                            hubSyncStatus === "connected" ? "ok" : "warn"
+                          }`}
+                        />
+                        {hubSyncStatus === "connected"
+                          ? `Mobile Sync Aktif${
+                              hubStorageInfo.mongo === "connected"
+                                ? " · MongoDB"
+                                : ""
+                            }${
+                              hubStorageInfo.redis === "connected"
+                                ? " + Redis"
+                                : ""
+                            }`
+                          : "Mode Lokal · Backend :8080 Offline"}
                       </span>
                     </div>
                   </div>

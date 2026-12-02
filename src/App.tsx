@@ -8,8 +8,19 @@ import {
   querySop,
   TOBA_BENCHMARK_DELIVERIES,
   VEHICLE_SPECS,
+  type SopDocumentEntry,
   type VehicleType,
 } from "./services/certanApi"
+import {
+  fetchCourierDispatch,
+  fetchHubActiveSops,
+  fetchHubFleet,
+  mapHubDispatchToDeliveries,
+  pushPackageStatusToHub,
+  subscribeMobileHubEvents,
+  type HubFleetUnit,
+  type HubSyncEvent,
+} from "./services/hubSyncApi"
 
 type Language = "id" | "en"
 type Theme = "light" | "dark"
@@ -1282,6 +1293,23 @@ function App() {
     return "motor_matik"
   })
 
+  // Hub Admin <-> Mobile Real-Time Dispatch & SOP Sync State
+  const [hubFleet, setHubFleet] = useState<HubFleetUnit[]>([])
+  const [selectedFleetId, setSelectedFleetId] = useState<string>(() => {
+    try {
+      return localStorage.getItem("pardalani_fleet_id") || "fleet_k1"
+    } catch {
+      return "fleet_k1"
+    }
+  })
+  const [hubDispatchedAt, setHubDispatchedAt] = useState<string | null>(null)
+  const [hubSyncedSops, setHubSyncedSops] = useState<SopDocumentEntry[]>([])
+  const [isSyncingHub, setIsSyncingHub] = useState(false)
+  const selectedFleetIdRef = useRef(selectedFleetId)
+  selectedFleetIdRef.current = selectedFleetId
+  const backendUrlRef = useRef(backendUrl)
+  backendUrlRef.current = backendUrl
+
   const handleChangeVehicle = (nextVehicle: VehicleType) => {
     setVehicleType(nextVehicle)
     try {
@@ -1716,10 +1744,81 @@ function App() {
     }
   }
 
+  const syncFromHubAdmin = async (
+    fleetIdOverride?: string,
+    silent = false,
+  ) => {
+    const targetFleetId = fleetIdOverride || selectedFleetIdRef.current
+    const url = backendUrlRef.current
+    setIsSyncingHub(true)
+    try {
+      const [fleetList, dispatch, activeSops] = await Promise.all([
+        fetchHubFleet(url),
+        fetchCourierDispatch(url, targetFleetId),
+        fetchHubActiveSops(url),
+      ])
+
+      if (fleetList.length > 0) {
+        setHubFleet(fleetList)
+      }
+      if (activeSops.length > 0) {
+        setHubSyncedSops(activeSops)
+      }
+
+      if (dispatch && dispatch.packages.length > 0) {
+        const mapped = mapHubDispatchToDeliveries(dispatch)
+        setDeliveries(mapped)
+        setHubDispatchedAt(dispatch.dispatchedAt || null)
+        if (
+          dispatch.vehicleKind === "motor_bebek" ||
+          dispatch.vehicleKind === "motor_matik" ||
+          dispatch.vehicleKind === "mobil_box"
+        ) {
+          setVehicleType(dispatch.vehicleKind)
+          try {
+            localStorage.setItem("pardalani_vehicle_type", dispatch.vehicleKind)
+          } catch {}
+        }
+        if (!silent) {
+          notify(
+            language === "id"
+              ? `Tugas Hub (${dispatch.fleetCode}) disinkronkan: ${mapped.length} paket`
+              : `Hub dispatch (${dispatch.fleetCode}) synced: ${mapped.length} packages`,
+          )
+        }
+      } else if (!silent) {
+        notify(
+          language === "id"
+            ? "Belum ada tugas yang dikirim Admin Hub untuk armada ini"
+            : "No dispatch assigned by Hub Admin for this unit yet",
+        )
+      }
+    } finally {
+      setIsSyncingHub(false)
+    }
+  }
+
+  const handleSelectHubFleet = (nextFleetId: string) => {
+    setSelectedFleetId(nextFleetId)
+    selectedFleetIdRef.current = nextFleetId
+    try {
+      localStorage.setItem("pardalani_fleet_id", nextFleetId)
+    } catch {}
+    const matched = hubFleet.find((u) => u.id === nextFleetId)
+    if (matched) {
+      setVehicleType(matched.vehicleKind)
+      try {
+        localStorage.setItem("pardalani_vehicle_type", matched.vehicleKind)
+      } catch {}
+    }
+    void syncFromHubAdmin(nextFleetId, false)
+  }
+
   useEffect(() => {
     checkBackendHealth()
     checkAiEngineHealth()
     fetchSessions()
+    void syncFromHubAdmin(selectedFleetIdRef.current, true)
     const s1 = window.setTimeout(() => setSplashStep(1), 1100)
     const s2 = window.setTimeout(() => setSplashStep(2), 2200)
     const s3 = window.setTimeout(() => setSplashStep(3), 3300)
@@ -1739,6 +1838,63 @@ function App() {
       window.clearTimeout(hideTimer)
     }
   }, [])
+
+  // Subscribe to Real-Time Hub Admin SSE Stream (Dispatch & SOP Updates)
+  useEffect(() => {
+    let mounted = true
+    const unsubscribe = subscribeMobileHubEvents(
+      backendUrl,
+      (evt: HubSyncEvent) => {
+        if (!mounted) return
+        if (evt.type === "connected") {
+          setBackendStatus("connected")
+          return
+        }
+        if (evt.type === "dispatch_updated") {
+          const currentId = selectedFleetIdRef.current
+          if (!evt.fleetId || evt.fleetId === currentId) {
+            triggerHaptic(35)
+            void syncFromHubAdmin(currentId, true).then(() => {
+              if (!mounted) return
+              notify(
+                language === "id"
+                  ? `Tugas baru dari Hub Admin (${evt.fleetCode || currentId}): ${evt.count || 0} paket`
+                  : `New dispatch from Hub Admin (${evt.fleetCode || currentId}): ${evt.count || 0} packages`,
+              )
+            })
+          }
+          return
+        }
+        if (evt.type === "fleet_updated") {
+          void fetchHubFleet(backendUrlRef.current).then((list) => {
+            if (mounted && list.length > 0) setHubFleet(list)
+          })
+          return
+        }
+        if (evt.type === "sop_updated") {
+          void fetchHubActiveSops(backendUrlRef.current).then((sops) => {
+            if (mounted) {
+              setHubSyncedSops(sops)
+              notify(
+                language === "id"
+                  ? "Panduan SOP diperbarui oleh Admin Hub"
+                  : "SOP guidelines updated by Hub Admin",
+              )
+            }
+          })
+        }
+      },
+      (connected) => {
+        if (mounted) {
+          setBackendStatus(connected ? "connected" : "disconnected")
+        }
+      },
+    )
+    return () => {
+      mounted = false
+      unsubscribe()
+    }
+  }, [backendUrl])
 
   const triggerHaptic = (ms = 35) => {
     try {
@@ -2270,28 +2426,38 @@ function App() {
     )
   }
 
-  // Mark Delivery Status
+  // Mark Delivery Status (Optimistic local + live sync to Hub Admin backend)
   const markPackageStatus = (
     id: string,
     status: "pending" | "in_transit" | "delivered" | "failed",
   ) => {
     triggerHaptic(25)
+    const deliveredAtLabel =
+      status === "delivered"
+        ? new Intl.DateTimeFormat(language === "id" ? "id-ID" : "en-US", {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
+          }).format(new Date())
+        : undefined
+
     setDeliveries((prev) =>
       prev.map((pkg) => {
         if (pkg.id !== id) return pkg
         return {
           ...pkg,
           status,
-          deliveredAt:
-            status === "delivered"
-              ? new Intl.DateTimeFormat(language === "id" ? "id-ID" : "en-US", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  hour12: false,
-                }).format(new Date())
-              : undefined,
+          deliveredAt: deliveredAtLabel,
         }
       }),
+    )
+
+    void pushPackageStatusToHub(
+      backendUrlRef.current,
+      selectedFleetIdRef.current,
+      id,
+      status,
+      deliveredAtLabel,
     )
 
     const targetPkg = deliveries.find((d) => d.id === id)
@@ -5212,6 +5378,43 @@ function App() {
                         <div>
                           <span>
                             {language === "id"
+                              ? "Unit Sinkron Hub Admin"
+                              : "Hub Admin Fleet Unit"}
+                          </span>
+                          <select
+                            aria-label="Pilih unit armada Hub Admin"
+                            value={selectedFleetId}
+                            onChange={(e) => handleSelectHubFleet(e.target.value)}
+                            style={{
+                              background: "transparent",
+                              color: "inherit",
+                              fontWeight: 600,
+                              fontSize: "13px",
+                              border: "1px solid var(--border, rgba(148,163,184,0.35))",
+                              borderRadius: "8px",
+                              padding: "4px 8px",
+                              maxWidth: "185px",
+                            }}
+                          >
+                            {(hubFleet.length > 0
+                              ? hubFleet
+                              : [
+                                  { id: "fleet_k1", code: "K1", courierName: "Rizky Siregar", vehicleLabel: "Motor Bebek" },
+                                  { id: "fleet_k2", code: "K2", courierName: "Andi Hutabarat", vehicleLabel: "Motor Matik" },
+                                  { id: "fleet_k3", code: "K3", courierName: "Budi Tampubolon", vehicleLabel: "Mobil Box" },
+                                  { id: "fleet_k4", code: "K4", courierName: "Dedi Simanjuntak", vehicleLabel: "Motor Matik" },
+                                  { id: "fleet_k5", code: "K5", courierName: "Hendra Siahaan", vehicleLabel: "Mobil Box" },
+                                ]
+                            ).map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.code} · {u.courierName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <span>
+                            {language === "id"
                               ? "Paket Keanggotaan"
                               : "Membership Plan"}
                           </span>
@@ -5936,6 +6139,7 @@ function App() {
           language={language}
           aiEngineUrl={aiEngineUrl}
           aiEngineStatus={aiEngineStatus}
+          syncedSops={hubSyncedSops}
           initialTopicId={
             overlay === "handling_detail" ? selectedHandlingTopic : undefined
           }
@@ -6486,6 +6690,107 @@ function App() {
             )}
             {overlay === "log" && (
               <div className="delivery-log-panel">
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    padding: "10px 12px",
+                    marginBottom: "10px",
+                    borderRadius: "12px",
+                    border: "1px solid var(--border, rgba(148,163,184,0.28))",
+                    background: "var(--surface-2, rgba(148,163,184,0.08))",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                    <span
+                      style={{
+                        width: "8px",
+                        height: "8px",
+                        borderRadius: "999px",
+                        flexShrink: 0,
+                        background:
+                          backendStatus === "connected" ? "#16a34a" : "#f59e0b",
+                      }}
+                    />
+                    <div style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+                      <strong style={{ fontSize: "12px", lineHeight: 1.2 }}>
+                        {backendStatus === "connected"
+                          ? language === "id"
+                            ? "Terhubung ke Hub Admin"
+                            : "Connected to Hub Admin"
+                          : language === "id"
+                            ? "Hub Admin Offline (Lokal)"
+                            : "Hub Admin Offline (Local)"}
+                      </strong>
+                      <small style={{ fontSize: "11px", opacity: 0.72 }}>
+                        {hubDispatchedAt
+                          ? `${language === "id" ? "Dispatch masuk" : "Dispatched"} ${hubDispatchedAt} WIB`
+                          : language === "id"
+                            ? "Pilih unit armada untuk terima tugas"
+                            : "Select fleet unit to receive dispatch"}
+                      </small>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <select
+                      aria-label="Unit Kurir Hub"
+                      value={selectedFleetId}
+                      onChange={(e) => handleSelectHubFleet(e.target.value)}
+                      style={{
+                        fontSize: "12px",
+                        fontWeight: 600,
+                        padding: "5px 8px",
+                        borderRadius: "8px",
+                        border: "1px solid var(--border, rgba(148,163,184,0.35))",
+                        background: "var(--surface, transparent)",
+                        color: "inherit",
+                      }}
+                    >
+                      {(hubFleet.length > 0
+                        ? hubFleet
+                        : [
+                            { id: "fleet_k1", code: "K1", courierName: "Rizky Siregar" },
+                            { id: "fleet_k2", code: "K2", courierName: "Andi Hutabarat" },
+                            { id: "fleet_k3", code: "K3", courierName: "Budi Tampubolon" },
+                            { id: "fleet_k4", code: "K4", courierName: "Dedi Simanjuntak" },
+                            { id: "fleet_k5", code: "K5", courierName: "Hendra Siahaan" },
+                          ]
+                      ).map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.code} · {u.courierName.split(" ")[0]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="saved-load-btn"
+                      disabled={isSyncingHub}
+                      onClick={() => {
+                        triggerHaptic(15)
+                        void syncFromHubAdmin(selectedFleetId, false)
+                      }}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        padding: "5px 10px",
+                        fontSize: "12px",
+                      }}
+                    >
+                      <Icon name="refresh" size={12} />
+                      <span>
+                        {isSyncingHub
+                          ? "..."
+                          : language === "id"
+                            ? "Sinkron"
+                            : "Sync"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
                 <div className="log-stats">
                   <div>
                     <strong>{completedDeliveries.length} / {deliveries.length}</strong>

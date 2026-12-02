@@ -12,6 +12,7 @@ interface SopKnowledgeSheetProps {
   language: "id" | "en"
   aiEngineUrl: string
   aiEngineStatus: "checking" | "live" | "offline"
+  syncedSops?: SopDocumentEntry[]
   initialTopicId?: string
   onClose: () => void
   onAskAi: (prompt: string) => void
@@ -32,6 +33,7 @@ export default function SopKnowledgeSheet({
   language,
   aiEngineUrl,
   aiEngineStatus,
+  syncedSops = [],
   initialTopicId,
   onClose,
   onAskAi,
@@ -39,10 +41,20 @@ export default function SopKnowledgeSheet({
   isSpeakingText,
   triggerHaptic,
 }: SopKnowledgeSheetProps) {
+  const effectiveCorpus: SopDocumentEntry[] =
+    syncedSops.length > 0
+      ? [
+          ...syncedSops,
+          ...M3_SOP_CORPUS.filter(
+            (base) => !syncedSops.some((s) => s.id === base.id),
+          ),
+        ]
+      : M3_SOP_CORPUS
+
   const [query, setQuery] = useState("")
   const [category, setCategory] = useState<SopCategory>("all")
   const [selectedDoc, setSelectedDoc] = useState<SopDocumentEntry | null>(() =>
-    initialTopicId ? M3_SOP_CORPUS.find((d) => d.id === initialTopicId) || null : null,
+    initialTopicId ? effectiveCorpus.find((d) => d.id === initialTopicId) || null : null,
   )
   const [searchResult, setSearchResult] = useState<SopQueryResponse | null>(null)
   const [isSearching, setIsSearching] = useState(false)
@@ -55,8 +67,43 @@ export default function SopKnowledgeSheet({
       return
     }
 
-    // Immediate local retrieval so UI feels crisp
-    setSearchResult(querySopLocally(trimmed, category))
+    // Immediate local retrieval (includes SOPs synced from Admin Web)
+    const baseLocal = querySopLocally(trimmed, category)
+    if (syncedSops.length > 0) {
+      const qLower = trimmed.toLowerCase()
+      const syncedHits = syncedSops
+        .filter((d) => category === "all" || d.category === category)
+        .filter((d) => {
+          const hay =
+            `${d.titleId} ${d.summaryId} ${d.alertId} ${d.keywords.join(" ")}`.toLowerCase()
+          return qLower.split(/\s+/).some((tok) => tok.length >= 2 && hay.includes(tok))
+        })
+        .map((doc) => ({
+          doc,
+          similarity: 0.91,
+          snippetId: doc.stepsId[0] || doc.summaryId,
+          snippetEn: doc.stepsEn[0] || doc.summaryEn,
+        }))
+
+      if (syncedHits.length > 0) {
+        const merged = [
+          ...syncedHits,
+          ...baseLocal.results.filter(
+            (r) => !syncedHits.some((h) => h.doc.id === r.doc.id),
+          ),
+        ].slice(0, 5)
+        setSearchResult({
+          ...baseLocal,
+          isOutOfDomain: false,
+          topSimilarity: Math.max(baseLocal.topSimilarity, 0.91),
+          results: merged,
+        })
+      } else {
+        setSearchResult(baseLocal)
+      }
+    } else {
+      setSearchResult(baseLocal)
+    }
 
     if (aiEngineStatus === "live") {
       let active = true
@@ -74,12 +121,12 @@ export default function SopKnowledgeSheet({
         window.clearTimeout(timer)
       }
     }
-  }, [query, category, aiEngineStatus, aiEngineUrl])
+  }, [query, category, aiEngineStatus, aiEngineUrl, syncedSops])
 
   const visibleTopics =
     category === "all"
-      ? M3_SOP_CORPUS
-      : M3_SOP_CORPUS.filter((d) => d.category === category)
+      ? effectiveCorpus
+      : effectiveCorpus.filter((d) => d.category === category)
 
   const handleQuickPrompt = (sample: string) => {
     triggerHaptic(15)
